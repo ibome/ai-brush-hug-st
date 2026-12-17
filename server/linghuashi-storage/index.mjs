@@ -7,6 +7,7 @@ import { createReferenceAssets, REFERENCE_ACTIONS } from './reference-assets.mjs
 import { currentDrawing, insertVersion, selectVersion, removeVersions, normalizeVersion, protectedVersionGroups, versionGroupId } from './image-versions.mjs';
 import { BACKUP_ACTIONS, STORAGE_VERSION, STORAGE_PROTOCOL, normalizeBackupChats } from './backup-records.mjs';
 import { storedAssistantPlan } from './assistant-plan.mjs';
+import { CREDENTIAL_ACTIONS, createAccountCredentialVault, loadOrCreateCredentialMasterKey } from './credentials.mjs';
 
 export const info = { id: 'linghuashi-storage', name: 'Linghuashi Image Storage', description: 'Account isolated image, parameter and chat storage.' };
 const MAX_IMAGE = 20 * 1024 * 1024;
@@ -82,7 +83,7 @@ async function atomicFile(target, bytes) {
   } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
 }
 
-export function createStorageService({ allowedAccounts = null, now = Date.now } = {}) {
+export function createStorageService({ allowedAccounts = null, now = Date.now, credentialMasterKey = null } = {}) {
   const accounts = new Map();
   const locks = new Map();
   const serialized = (handle, operation) => {
@@ -151,7 +152,9 @@ export function createStorageService({ allowedAccounts = null, now = Date.now } 
       removeResult: (id) => fs.rm(taskFile(id), { force: true }),
     });
     const referencesDirectory = await secureDirectory(path.join(metadata, 'references'), root);
-    entry = { handle, root, images, metadata, file, index, tasks, references: createReferenceAssets(referencesDirectory) };
+    entry = { handle, root, images, metadata, file, index, tasks,
+      credentials: createAccountCredentialVault({ root: metadata, handle, masterKey: credentialMasterKey }),
+      references: createReferenceAssets(referencesDirectory) };
     accounts.set(handle, entry);
     return entry;
   }
@@ -210,6 +213,10 @@ export function createStorageService({ allowedAccounts = null, now = Date.now } 
     return serialized(handle, async () => {
       const entry = await account(user);
       if (action === 'backup/status') return { version: STORAGE_VERSION, protocol: STORAGE_PROTOCOL, account: entry.handle };
+      if (CREDENTIAL_ACTIONS.includes(action)) {
+        if (!object(body) || body.expectedAccount !== entry.handle) throw fail('当前酒馆账号与页面登录状态不一致，请刷新后重试', 409);
+        return entry.credentials.dispatch(action, body);
+      }
       if (action === 'backup/chats') return { rows: Object.values(entry.index.chats) };
       if (action === 'backup/chats-merge') {
         let rows;
@@ -426,11 +433,17 @@ export async function init(router) {
   try { allowedAccounts = JSON.parse(await fs.readFile(path.join(directory, 'allowed-accounts.json'), 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (allowedAccounts !== null && (!Array.isArray(allowedAccounts) || !allowedAccounts.every(validId))) throw new Error('Invalid storage account configuration');
-  running = createStorageService({ allowedAccounts });
-  for (const action of ['list', 'image/get', 'version/select', 'policy', 'cleanup', 'add', 'favorite', 'remove', 'audit', 'chat/list', 'chat/get', 'chat/reserve', 'chat/update', ...TASK_ACTIONS, ...REFERENCE_ACTIONS, ...BACKUP_ACTIONS]) {
+  let credentialMasterKey = null;
+  if (typeof globalThis.DATA_ROOT === 'string') {
+    try { credentialMasterKey = await loadOrCreateCredentialMasterKey(path.resolve(globalThis.DATA_ROOT)); }
+    catch { console.error('[Linghuashi] Account credential vault unavailable'); }
+  }
+  running = createStorageService({ allowedAccounts, credentialMasterKey });
+  for (const action of ['list', 'image/get', 'version/select', 'policy', 'cleanup', 'add', 'favorite', 'remove', 'audit', 'chat/list', 'chat/get', 'chat/reserve', 'chat/update', ...TASK_ACTIONS, ...REFERENCE_ACTIONS, ...BACKUP_ACTIONS, ...CREDENTIAL_ACTIONS]) {
     router.post(`/${action}`, async (request, response) => {
       try {
         response.set('Cache-Control', 'no-store');
+        if (CREDENTIAL_ACTIONS.includes(action)) response.set('X-Content-Type-Options', 'nosniff');
         response.json(await running.dispatch(request.user, action, request.body));
       } catch (error) { response.status(error.status || 500).json({ error: error.status ? error.message : '服务器图片存储失败，请重试' }); }
     });

@@ -3,10 +3,10 @@ import { CONNECTION_PROVIDERS, validKeyRef } from './connections.js';
 import { createCredentialStore } from './credential-store.js';
 import { credentialError, credentialFailure } from './credential-errors.js';
 
-export function createCredentialVault({ account, storage, request, database }) {
+export function createCredentialVault({ account, storage, request, serverRequest, database }) {
   const storageName = `linghuashi-credential-vault:${encodeURIComponent(account)}`;
   const durable = database || createCredentialStore(account);
-  let mode;
+  let legacyMode, accountVaultStatus;
   const cache = new Map();
   const secretName = 'api_key_generic';
   const secretLabel = (provider) => `灵画师 · ${{ novelai: 'NovelAI', openai: 'OpenAI', comfyui: 'ComfyUI', sdwebui: 'SDWebUI', assistant: '提示词助手', localtools: '本地组件' }[provider]}`;
@@ -24,11 +24,35 @@ export function createCredentialVault({ account, storage, request, database }) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw credentialError('CREDENTIAL_CORRUPT');
     return saved;
   };
+  async function serverVaultAvailable() {
+    if (!serverRequest) return false;
+    // Positive discovery is cached for this page. Retry failed or unsupported discovery
+    // after a short interval, so installing the component does not require a new login.
+    if (!accountVaultStatus || Date.now() >= accountVaultStatus.until) {
+      const probe = { until: Infinity };
+      probe.result = Promise.resolve().then(() => serverRequest('credential/status', {})).then((status) => {
+        if (status?.available === false && !status.encrypted) { probe.until = Date.now() + 30000; return false; }
+        if (status?.available === true && status.encrypted === true && status.version === 1) return true;
+        throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
+      }).catch(() => {
+        if (accountVaultStatus === probe) accountVaultStatus = null;
+        throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
+      });
+      accountVaultStatus = probe;
+    }
+    return accountVaultStatus.result;
+  }
   async function storageMode() {
-    if (!mode) mode = request
-      ? request('settings', {}).then((data) => data.allowKeysExposure ? 'tavern' : 'browser').catch(() => 'browser')
+    if (await serverVaultAvailable()) return 'account';
+    legacyMode ||= request
+      ? Promise.resolve().then(() => request('settings', {})).then((data) => data.allowKeysExposure ? 'tavern' : 'browser').catch(() => 'browser')
       : Promise.resolve('browser');
-    return mode;
+    return legacyMode;
+  }
+  async function readAccount(provider, id) {
+    if (!serverRequest) throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
+    try { return (await serverRequest('credential/read', { provider, id }))?.value; }
+    catch (error) { throw credentialError(error?.status === 404 ? 'CREDENTIAL_MISSING' : 'CREDENTIAL_ACCOUNT_STORAGE'); }
   }
   async function read(provider, ref) {
     assertProvider(provider);
@@ -38,7 +62,9 @@ export function createCredentialVault({ account, storage, request, database }) {
     if (cache.has(cacheId)) return cache.get(cacheId);
     const [store, id] = ref.split(':');
     let value;
-    if (store === 'tavern') {
+    if (store === 'account') {
+      value = await readAccount(provider, id);
+    } else if (store === 'tavern') {
       if (!request) throw credentialError('CREDENTIAL_MISSING');
       const state = await request('read', {});
       const records = state?.[secretName];
@@ -52,7 +78,12 @@ export function createCredentialVault({ account, storage, request, database }) {
       try { value = browserSecrets()[id]?.[provider]; } catch (error) { failure = error; }
       if (typeof value !== 'string' || !value) {
         try { value = await durable.read(provider, id); }
-        catch (error) { throw credentialError(credentialFailure(failure || error, 'read').code); }
+        catch (error) { failure ||= error; }
+      }
+      if (typeof value !== 'string' || !value) {
+        // An old settings/preset/task reference can still resolve to its migrated record.
+        if (await serverVaultAvailable()) value = await readAccount(provider, id);
+        else if (failure) throw credentialError(credentialFailure(failure, 'read').code);
       }
     }
     if (typeof value !== 'string' || !value) throw credentialError('CREDENTIAL_MISSING');
@@ -64,11 +95,29 @@ export function createCredentialVault({ account, storage, request, database }) {
     if (typeof value !== 'string' || value.length > 4096) throw credentialError('CREDENTIAL_INVALID');
     const key = value.trim();
     if (!key) return '';
+    let sameReference = false;
     if (ref) {
-      try { if (await read(provider, ref) === key) return ref; } catch {}
+      try { sameReference = await read(provider, ref) === key; } catch {}
     }
-    let store = await storageMode();
+    if (sameReference && !ref.startsWith('browser:')) return ref;
+    const store = await storageMode();
     let id;
+    if (sameReference && store !== 'account') return ref;
+    if (store === 'browser') return saveInBrowser(provider, key);
+    if (store === 'account') {
+      const legacyId = sameReference && ref.startsWith('browser:') ? ref.slice('browser:'.length) : '';
+      try {
+        const saved = await serverRequest('credential/write', {
+          provider, key, ...(legacyId ? { id: legacyId } : {}),
+        });
+        if (!validKeyRef(`account:${saved?.id}`) || (legacyId && saved.id !== legacyId)) throw credentialError('CREDENTIAL_SERVER');
+        const result = `account:${saved.id}`;
+        cache.set(`${provider}:${result}`, key);
+        return result;
+      } catch (error) {
+        throw credentialError(error?.status === 409 ? 'CREDENTIAL_ACCOUNT_CONFLICT' : 'CREDENTIAL_ACCOUNT_STORAGE');
+      }
+    }
     if (store === 'tavern') {
       const save = async () => {
         const state = await request('read', {});
@@ -90,27 +139,31 @@ export function createCredentialVault({ account, storage, request, database }) {
       } catch {
         // Only the key explicitly supplied for this write can use local fallback.
         // Reading a denied Tavern reference never borrows another saved secret.
-        store = 'browser';
-      }
-    }
-    if (store === 'browser') {
-      id = randomUUID();
-      let failure;
-      try {
-        const saved = browserSecrets();
-        saved[id] = { [provider]: key };
-        storage.setItem(storageName, JSON.stringify(saved));
-        if (browserSecrets()[id]?.[provider] !== key) throw credentialError('CREDENTIAL_UNAVAILABLE');
-      } catch (error) { failure = error; }
-      if (failure) {
-        try { await durable.write(provider, id, key); }
-        catch (error) {
-          const local = credentialFailure(failure), backup = credentialFailure(error);
-          throw credentialError(backup.code === 'CREDENTIAL_UNAVAILABLE' ? local.code : backup.code);
-        }
+        return saveInBrowser(provider, key);
       }
     }
     const result = `${store}:${id}`;
+    if (!validKeyRef(result)) throw credentialError('CREDENTIAL_INVALID');
+    cache.set(`${provider}:${result}`, key);
+    return result;
+  }
+  async function saveInBrowser(provider, key) {
+    const id = randomUUID();
+    let failure;
+    try {
+      const saved = browserSecrets();
+      saved[id] = { [provider]: key };
+      storage.setItem(storageName, JSON.stringify(saved));
+      if (browserSecrets()[id]?.[provider] !== key) throw credentialError('CREDENTIAL_UNAVAILABLE');
+    } catch (error) { failure = error; }
+    if (failure) {
+      try { await durable.write(provider, id, key); }
+      catch (error) {
+        const local = credentialFailure(failure), backup = credentialFailure(error);
+        throw credentialError(backup.code === 'CREDENTIAL_UNAVAILABLE' ? local.code : backup.code);
+      }
+    }
+    const result = `browser:${id}`;
     if (!validKeyRef(result)) throw credentialError('CREDENTIAL_INVALID');
     cache.set(`${provider}:${result}`, key);
     return result;

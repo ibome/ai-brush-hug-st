@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.18&build=20261126-preset-key-fallback",
+  "js": "dist/index.js?ver=0.26.20&build=20261217-account-credential-vault-r1",
   "author": "小波",
-  "version": "0.26.18",
+  "version": "0.26.20",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

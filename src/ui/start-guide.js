@@ -43,12 +43,16 @@ export function renderStartGuide(state, readiness) {
 export function renderFirstSuccess(value, goal) {
   if (!goal) return '';
   const result = value || {}, chat = goal === 'chat';
-  const rows = [[chat ? '识别提示词 / 助手画面' : '已准备提示词', result.recognized],
-    ['图片实际返回', result.generated], ['图片成功保存', result.saved], ...(chat ? [['聊天图片加载成功', result.inserted]] : [])];
+  const manualInChatGuide = chat && result.attemptKind === 'manual';
+  const rows = [[chat && !manualInChatGuide ? '识别提示词 / 助手画面' : '已准备提示词',
+    manualInChatGuide ? result.prepared : result.recognized],
+    ['图片实际返回', result.generated], ['图片成功保存', result.saved],
+    ...(chat && !manualInChatGuide ? [['聊天图片加载成功', result.inserted]] : [])];
   return `<section class="first-success" aria-label="实际出图验证"><h3>实际出图验证 <small>本次打开 · 当前接口、模型与存储</small></h3>
     <ol>${rows.map(([label, done]) => `<li data-verified="${Boolean(done)}">${icon(done ? 'circle-check' : 'circle')}${esc(label)}<span>${done ? '已完成' : '待验证'}</span></li>`).join('')}</ol>
     <p role="status">${result.failure ? esc(result.failure) : result.status === 'queued' ? '任务已排队，等待生成。'
       : result.status === 'running' ? result.saved ? '图片已保存，正在同步显示。' : result.generated ? '图片已返回，正在保存。' : '正在生成图片，请稍候。'
+      : manualInChatGuide && result.complete ? '手动生图已验证成功；再完成一条聊天回复，确认配图能自动插入。'
       : result.complete ? '本次流程已验证成功。'
       : result.saved && chat ? '图片已保存，等待原聊天中的图片加载；可返回聊天查看。'
         : result.recognized ? '提示词已识别或准备，可按自己的需要生成第一张图。'

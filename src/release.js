@@ -1,6 +1,6 @@
 export const RELEASE = Object.freeze({
-  version: '0.26.18',
-  build: '20261126-preset-key-fallback',
+  version: '0.26.20',
+  build: '20261217-account-credential-vault-r1',
   repository: 'ibome/ai-brush-hug-st',
   url: 'https://github.com/ibome/ai-brush-hug-st',
   storageProtocol: 2,

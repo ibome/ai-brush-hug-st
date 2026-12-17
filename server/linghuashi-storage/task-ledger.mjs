@@ -54,7 +54,7 @@ export function frozenPlan(plan) {
     base: plan.base || '', outputNode: plan.outputNode || '',
     timeout: Math.max(5, Math.min(600, Number(plan.timeout) || 600)),
     storageLocation: plan.storageLocation === 'server' ? 'server' : 'browser',
-    keyRef: /^(?:tavern|browser):[a-f0-9-]{36}$/.test(plan.keyRef || '') ? plan.keyRef : '',
+    keyRef: /^(?:account|tavern|browser):[a-f0-9-]{36}$/.test(plan.keyRef || '') ? plan.keyRef : '',
     ...(plan.provider === 'sdwebui' ? {
       auth: ['basic', 'bearer'].includes(plan.auth) ? plan.auth : 'none',
       username: String(plan.username || '').slice(0, 200),

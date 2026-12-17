@@ -29,11 +29,11 @@ export class ComponentsPanel {
         </div></article>
         <article class="component-entry"><div class="component-symbol">${icon('server')}</div><div class="component-copy">
           <div class="component-title"><h2>服务器增强组件</h2><span class="component-status ${installed ? 'is-installed' : ''}" role="status">${unsupported ? '当前客户端不支持' : esc(label)}</span></div>
-          <p>提供跨设备任务恢复、服务器执行锁和关闭页面后的定时清理。普通存图无需安装。</p>
+          <p>提供酒馆账号秘钥库、跨设备任务恢复、服务器执行锁和后台清理。普通存图无需安装。</p>
           <p class="component-detail">${unsupported
             ? 'TauriTavern 不运行 Node 服务端组件。图片可使用内置存储，任务在当前设备恢复。'
             : installed
-            ? state.protocol === RELEASE.storageProtocol ? '存储协议兼容，已有服务器图片继续保留。' : '组件协议较旧，请下载配套组件更新。'
+            ? state.protocol === RELEASE.storageProtocol ? '已有服务器图片继续保留。启用账号秘钥库需组件 0.22.0 或以上；保存接口时可查看实际保存位置。' : '组件协议较旧，请下载配套组件更新。'
             : '未安装时，任务记录保留在当前浏览器；图片与参数仍保存到酒馆账号。'}</p>
           ${state?.error ? `<p class="component-error" role="alert">${esc(state.error)}</p>` : ''}
           ${unsupported ? '' : `<div class="component-actions"><a class="ui-button secondary" href="${storageComponentURL}" download rel="noopener noreferrer">${icon('download')}<span>${installed ? '下载组件更新包' : '下载组件'}</span></a>
@@ -42,7 +42,7 @@ export class ComponentsPanel {
           ${!unsupported && this.steps ? `<div class="component-install"><h3>由酒馆服务器管理员安装</h3><ol>
             <li>下载并解压组件包，将 <code>linghuashi-storage</code> 文件夹放入酒馆的 <code>plugins/</code> 目录。</li>
             <li>在酒馆 <code>config.yaml</code> 中启用 <code>enableServerPlugins: true</code>，然后重启酒馆。</li>
-            <li>回到这里点击“检测组件”，显示“已安装”即可。原有浏览器任务仍可继续处理。</li>
+            <li>回到这里点击“检测组件”。安装新版后，回到接口配置保存秘钥，确认显示“已加密保存在酒馆账号”。</li>
           </ol><p>服务器组件无法通过酒馆的前端“安装扩展”入口安装；普通账号可把下载包交给管理员。</p></div>` : ''}
         </div></article>
         ${this.localTools?.html() || ''}

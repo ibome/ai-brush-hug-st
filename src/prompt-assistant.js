@@ -44,10 +44,10 @@ export function normalizeAssistant(value = {}) {
   for (const [key, limit] of Object.entries({ endpoint: 512, model: 200, tavernModel: 200, customTemplate: 8000, appearance: 4000 })) {
     result[key] = text(value[key], limit);
   }
-  result.keyRef = /^(?:tavern|browser):[a-f0-9-]{36}$/.test(value.keyRef) ? value.keyRef : '';
+  result.keyRef = /^(?:account|tavern|browser):[a-f0-9-]{36}$/.test(value.keyRef) ? value.keyRef : '';
   if (value.apiLink && typeof value.apiLink === 'object') {
     const link = value.apiLink;
-    if ([link.openaiRef, link.assistantRef].every((ref) => /^(?:tavern|browser):[a-f0-9-]{36}$/.test(ref) || ref === '')) {
+    if ([link.openaiRef, link.assistantRef].every((ref) => /^(?:account|tavern|browser):[a-f0-9-]{36}$/.test(ref) || ref === '')) {
       result.apiLink = { endpoint: text(link.endpoint, 512), openaiRef: link.openaiRef, assistantRef: link.assistantRef };
     }
   }

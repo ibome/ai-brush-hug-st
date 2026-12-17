@@ -30,7 +30,7 @@ test('the server package starts from an extracted archive without repository dep
   const accountRoot = path.join(directory, 'account');
   await fs.mkdir(accountRoot);
   const user = { profile: { handle: 'fixture' }, directories: { root: accountRoot, userImages: path.join(accountRoot, 'user/images') } };
-  assert.equal((await service.dispatch(user, 'backup/status')).version, '0.21.3');
+  assert.equal((await service.dispatch(user, 'backup/status')).version, '0.22.0');
   await service.drain();
 });
 

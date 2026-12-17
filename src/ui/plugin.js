@@ -1582,7 +1582,8 @@ function syncAssistantConnection(origin) {
 function saveAssistantKey() {
   clearTimeout(assistantUI.keyTimer);
   const operation = assistantUI.keyWriting.then(async () => {
-    if (!assistantUI.keyDirty) return;
+    const previousRef = state.assistant.keyRef;
+    if (!assistantUI.keyDirty && (!previousRef.startsWith('browser:') || !assistantUI.key)) return;
     const revision = assistantUI.keyRevision;
     let ref;
     try { ref = await credentialRequest('write', 'assistant', { key: assistantUI.key, ref: state.assistant.keyRef }); }
@@ -1594,8 +1595,9 @@ function saveAssistantKey() {
       }
       throw credentialError(failure.code);
     }
-    if (revision !== assistantUI.keyRevision) return;
+    if (revision !== assistantUI.keyRevision || state.assistant.keyRef !== previousRef) return;
     state.assistant.keyRef = ref; assistantUI.keyDirty = false;
+    persistMigratedCredential('assistant', previousRef, ref);
     assistantUI.keyStatus = credentialSavedMessage(ref); assistantUI.keyError = false;
     persist();
     refreshAssistantStatus();
@@ -2010,8 +2012,10 @@ function saveConnection(provider) {
   clearTimeout(current.timer);
   const operation = current.writing.then(async () => {
     syncConnection(provider);
-    if (!current.dirty) { persist(); return; }
     const key = credentials[provider].key;
+    const previousRef = state.connections[provider].keyRef;
+    const migrating = !current.dirty && previousRef.startsWith('browser:') && Boolean(key);
+    if (!current.dirty && !migrating) { persist(); return; }
     const revision = current.revision;
     current.message = '正在保存秘钥…';
     current.error = false;
@@ -2026,8 +2030,9 @@ function saveConnection(provider) {
       }
       throw credentialError(failure.code);
     }
-    if (current.revision !== revision) return;
+    if (current.revision !== revision || state.connections[provider].keyRef !== previousRef) return;
     state.connections[provider].keyRef = ref;
+    persistMigratedCredential(provider, previousRef, ref);
     current.dirty = false;
     current.message = credentialSavedMessage(ref);
     persist();
@@ -2035,6 +2040,21 @@ function saveConnection(provider) {
   });
   current.writing = operation.catch(() => {});
   return operation.then(() => provider === 'openai' ? syncAssistantConnection('openai') : undefined);
+}
+
+function persistMigratedCredential(provider, previousRef, nextRef) {
+  if (!previousRef?.startsWith('browser:') || nextRef !== `account:${previousRef.slice(8)}`) return;
+  const promote = (value) => { if (value?.keyRef === previousRef) value.keyRef = nextRef; };
+  promote(state.connections[provider]);
+  for (const row of state.connectionProfiles[provider] || []) promote(row.connection);
+  const presets = { novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider];
+  for (const row of state[presets] || []) promote(row.connection);
+  if (provider === 'assistant') {
+    promote(state.assistant);
+    for (const row of state.assistantSchemes || []) promote(row.settings);
+  }
+  const field = provider === 'openai' ? 'openaiRef' : provider === 'assistant' ? 'assistantRef' : '';
+  if (field && state.assistant.apiLink?.[field] === previousRef) state.assistant.apiLink[field] = nextRef;
 }
 
 function scheduleConnectionSave(provider, immediate = false) {
@@ -4600,7 +4620,8 @@ async function prepareExternalGeneration(options, metadata, signal, id) {
   }
   signal.throwIfAborted();
   const plan = await prepareGenerationPlan(prepared, credential, connection, { external: true });
-  plan.keyRef = plan.headers.Authorization ? await credentialRequest('write', provider, { key: credential.key, ref: connection.keyRef }) : '';
+  const previousRef = connection.keyRef;
+  plan.keyRef = plan.headers.Authorization ? await credentialRequest('write', provider, { key: credential.key, ref: previousRef }) : '';
   plan.storageLocation = storageLocation;
   if (options.chat) {
     if (storageLocation !== state.cacheLocation) throw apiError('CHAT_TARGET_INVALID', '聊天配图须使用当前图片存储位置');
@@ -4729,8 +4750,9 @@ async function enqueueGeneration(request, assistantResult, imageEdit) {
     }
     await saveConnection(snapshot.provider);
     const plan = await prepareGenerationPlan(snapshot, credential, connection, imageEdit);
+    const previousRef = state.connections[snapshot.provider].keyRef;
     plan.keyRef = plan.headers.Authorization ? await credentialRequest('write', snapshot.provider, {
-      key: credential.key, ref: state.connections[snapshot.provider].keyRef,
+      key: credential.key, ref: previousRef,
     }) : '';
     plan.storageLocation = storageLocation;
     if (imageEdit) { plan.imageEdit = imageEdit.relation; plan.chatBinding = imageEdit.chatBinding || null; }

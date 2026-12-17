@@ -39,10 +39,13 @@ export class FirstSuccessVerification {
     }
   }
   result(context, chat = false) {
-    const attempt = [...this.attempts.values()].reverse().find((row) => row.context === context && Boolean(row.bindingId) === chat);
-    const recognized = attempt ? true : chat && Boolean(this.recognized.get(context)?.size);
+    const attempts = [...this.attempts.values()].filter((row) => row.context === context);
+    const attempt = chat ? attempts.at(-1) : attempts.filter((row) => !row.bindingId).at(-1);
+    const chatAttempt = Boolean(attempt?.bindingId);
+    const recognized = chatAttempt || (!attempt && chat && Boolean(this.recognized.get(context)?.size));
     return { recognized, generated: Boolean(attempt?.generated), saved: Boolean(attempt?.saved),
       inserted: Boolean(attempt?.inserted), status: attempt?.status || '', failure: attempt?.failure || '',
-      complete: Boolean(attempt?.saved && (!chat || attempt.inserted)) };
+      prepared: Boolean(attempt), attemptKind: attempt ? chatAttempt ? 'chat' : 'manual' : '',
+      complete: Boolean(attempt?.saved && (!chatAttempt || attempt.inserted)) };
   }
 }

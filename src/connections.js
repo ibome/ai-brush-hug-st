@@ -5,7 +5,7 @@ const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : '
 const timeout = (value, fallback, max) => Math.max(5, Math.min(max, Math.round(Number(value) || fallback)));
 
 export function validKeyRef(value) {
-  return typeof value === 'string' && /^(?:tavern|browser):[a-f0-9-]{36}$/.test(value);
+  return typeof value === 'string' && /^(?:account|tavern|browser):[a-f0-9-]{36}$/.test(value);
 }
 
 export function normalizeConnection(provider, value = {}) {

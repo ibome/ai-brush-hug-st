@@ -45,6 +45,7 @@ async function start() {
   });
   const credentialVault = createCredentialVault({
     account, storage: browserStorage,
+    serverRequest: (action, body) => storageRequest(action, body),
     request: async (action, body) => {
       const headers = getContext()?.getRequestHeaders?.();
       if (!headers) throw new Error('酒馆请求验证尚未就绪');

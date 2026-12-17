@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createStorageService } from './index.mjs';
+import { loadOrCreateCredentialMasterKey } from './credentials.mjs';
+import { createCredentialVault } from '../../src/credential-vault.js';
+import { createStorageRequest, STORAGE_ACTIONS } from '../../src/server-storage.js';
+import { normalizeConnection } from '../../src/connections.js';
+import { normalizeAssistant } from '../../src/prompt-assistant.js';
+import { frozenPlan } from './task-ledger.mjs';
+
+async function setup(t) {
+  const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'linghuashi-vault-test-'));
+  t.after(() => fs.rm(dataRoot, { recursive: true, force: true }));
+  const profile = (handle) => ({ profile: { handle }, directories: {
+    root: path.join(dataRoot, handle), userImages: path.join(dataRoot, handle, 'user', 'images'),
+  } });
+  const open = async (options) => createStorageService({ credentialMasterKey: await loadOrCreateCredentialMasterKey(dataRoot), ...options });
+  const serverRequest = (service, user, expected = user.profile.handle) => createStorageRequest(() => ({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture-csrf' }), {
+    account: expected,
+    request: async (url, init) => {
+      assert.equal(init.credentials, 'same-origin');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.headers['X-CSRF-Token'], 'fixture-csrf');
+      assert.equal(init.method, 'POST');
+      assert.match(url, /^\/api\/plugins\/linghuashi-storage\/credential\/(read|write|status)$/);
+      const action = url.slice('/api/plugins/linghuashi-storage/'.length);
+      try { return Response.json(await service.dispatch(user, action, JSON.parse(init.body))); }
+      catch (error) { return Response.json({ error: error.message }, { status: error.status || 500 }); }
+    },
+  });
+  return { dataRoot, profile, open, serverRequest };
+}
+
+function browserStorage() {
+  const data = new Map();
+  return { data, getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) };
+}
+
+const missingLocal = { async read() { return undefined; }, async write() { assert.fail('key fell back to IndexedDB'); } };
+
+test('account writes skip browser and native secrets, survive restart, and work on a fresh device', async (t) => {
+  const { dataRoot, profile, open, serverRequest } = await setup(t);
+  const account = 'alice', alice = profile(account), storage = browserStorage();
+  const onDevice = (service, localStorage) => createCredentialVault({ account, storage: localStorage, database: missingLocal,
+    request: () => assert.fail('native secret API must not be used'), serverRequest: serverRequest(service, alice) });
+  const first = onDevice(await open(), storage);
+  const ref = await first.write('novelai', 'first-fixture-value');
+  const secondRef = await first.write('novelai', 'replacement-fixture-value', ref);
+  assert.match(ref, /^account:/); assert.notEqual(secondRef, ref);
+  assert.equal(storage.data.size, 0);
+  const file = path.join(dataRoot, account, 'linghuashi', 'credentials.v1.json');
+  const encoded = await fs.readFile(file, 'utf8');
+  assert.doesNotMatch(encoded, /first-fixture-value|replacement-fixture-value/);
+  assert.equal(JSON.parse(encoded).records[ref.slice(8)].provider, 'novelai');
+  if (process.platform !== 'win32') assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  const fresh = onDevice(await open(), browserStorage());
+  assert.equal(await fresh.read('novelai', ref), 'first-fixture-value');
+  assert.equal(await fresh.read('novelai', secondRef), 'replacement-fixture-value');
+  assert.equal(await fresh.write('novelai', 'replacement-fixture-value', secondRef), secondRef);
+  assert.equal(normalizeConnection('novelai', { keyRef: ref }).keyRef, ref);
+  assert.equal(normalizeAssistant({ keyRef: ref }).keyRef, ref);
+  assert.equal(frozenPlan({ provider: 'novelai', snapshot: {}, body: {}, url: 'https://example.test', keyRef: ref }).keyRef, ref);
+  assert.ok(!STORAGE_ACTIONS.has('credential/read'));
+});
+
+test('browser migration is idempotent, preserves legacy preset references and never overwrites a key', async (t) => {
+  const { profile, open, serverRequest } = await setup(t);
+  const account = 'alice', alice = profile(account), storage = browserStorage(), service = await open();
+  const legacy = await createCredentialVault({ account, storage }).write('novelai', 'legacy-fixture-value');
+  const onDevice = (localStorage) => createCredentialVault({ account, storage: localStorage, database: missingLocal, serverRequest: serverRequest(service, alice) });
+  const results = await Promise.all([onDevice(storage), onDevice(storage)].map((vault) => vault.write('novelai', 'legacy-fixture-value', legacy)));
+  assert.deepEqual(results, [`account:${legacy.slice(8)}`, `account:${legacy.slice(8)}`]);
+  assert.equal(await onDevice(browserStorage()).read('novelai', legacy), 'legacy-fixture-value');
+  assert.equal(await onDevice(browserStorage()).read('novelai', results[0]), 'legacy-fixture-value');
+  await assert.rejects(serverRequest(service, alice)('credential/write', { provider: 'novelai', id: legacy.slice(8), key: 'different-fixture-value' }), { status: 409 });
+  assert.equal(await onDevice(browserStorage()).read('novelai', results[0]), 'legacy-fixture-value');
+});
+
+test('credential routes require the current account and never return another account or provider key', async (t) => {
+  const { dataRoot, profile, open, serverRequest } = await setup(t);
+  const service = await open(), alice = profile('alice'), bob = profile('bob');
+  const { id } = await serverRequest(service, alice)('credential/write', { provider: 'novelai', key: 'private-fixture-value' });
+  await assert.rejects(serverRequest(service, bob)('credential/read', { provider: 'novelai', id }), { status: 404 });
+  await assert.rejects(serverRequest(service, bob, 'alice')('credential/read', { provider: 'novelai', id }), { status: 409 });
+  await assert.rejects(serverRequest(service, alice)('credential/read', { provider: 'openai', id }), { status: 404 });
+  await assert.rejects(service.dispatch({}, 'credential/read', { provider: 'novelai', id, expectedAccount: 'alice' }), { status: 401 });
+  await assert.rejects(serverRequest(await open({ allowedAccounts: ['alice'] }), bob)('credential/status'), { status: 403 });
+  await assert.rejects(serverRequest(service, alice)('credential/read', { provider: 'novelai', id: [id] }), { status: 400 });
+  await fs.copyFile(path.join(dataRoot, 'alice', 'linghuashi', 'credentials.v1.json'), path.join(dataRoot, 'bob', 'linghuashi', 'credentials.v1.json'));
+  await assert.rejects(serverRequest(service, bob)('credential/read', { provider: 'novelai', id }), { status: 500 });
+});
+
+test('absent component permits browser-only compatibility; a server outage never downgrades a supported vault', async () => {
+  const account = 'alice', storage = browserStorage();
+  const missing = createStorageRequest(() => ({}), { account, request: async () => new Response(null, { status: 404 }) });
+  const legacy = createCredentialVault({ account, storage, serverRequest: missing });
+  assert.match(await legacy.write('novelai', 'legacy-fixture-value'), /^browser:/);
+  const before = [...storage.data];
+  const offline = createCredentialVault({ account, storage, database: missingLocal, serverRequest: async () => { throw new TypeError('private upstream details'); } });
+  await assert.rejects(offline.write('novelai', 'pending-fixture-value'), { code: 'CREDENTIAL_ACCOUNT_STORAGE' });
+  const failedWrite = createCredentialVault({ account, storage, database: missingLocal, serverRequest: async (action) => {
+    if (action === 'credential/status') return { available: true, version: 1, encrypted: true };
+    throw new Error('private write details');
+  } });
+  await assert.rejects(failedWrite.write('novelai', 'pending-fixture-value'), { code: 'CREDENTIAL_ACCOUNT_STORAGE' });
+  await assert.rejects(offline.read('novelai', `account:${crypto.randomUUID()}`), { code: 'CREDENTIAL_ACCOUNT_STORAGE' });
+  assert.deepEqual([...storage.data], before);
+});

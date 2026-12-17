@@ -4,7 +4,9 @@ const messages = {
   CREDENTIAL_CORRUPT: '原秘钥缓存格式异常，且备用存储不可用；请先导出备份，再到「调试工具」检查存储',
   CREDENTIAL_TIMEOUT: '秘钥存储响应超时，请关闭重复的酒馆页面后重试',
   CREDENTIAL_UNAVAILABLE: '当前浏览器的秘钥存储不可用，请到「调试工具」检查存储后重试',
-  CREDENTIAL_MISSING: '此秘钥在当前账号或浏览器中无法读取，请在接口配置重新填写并保存',
+  CREDENTIAL_MISSING: '无法读取此秘钥。如果它只保存在旧设备，请回原设备保存迁移；否则请在接口配置重新填写并保存',
+  CREDENTIAL_ACCOUNT_STORAGE: '酒馆账号秘钥库暂不可用，请更新服务器存储组件并重启酒馆；旧浏览器秘钥请在原设备打开后保存迁移',
+  CREDENTIAL_ACCOUNT_CONFLICT: '酒馆账号秘钥记录冲突或已达上限，请保留原设置并联系管理员检查',
   CREDENTIAL_SERVER: '酒馆秘钥接口暂时无法访问，请核对登录状态后重试',
   CREDENTIAL_INVALID: '秘钥或秘钥引用格式无效，请重新填写',
 };
@@ -24,4 +26,5 @@ export function credentialFailure(error, action = 'write') {
 
 export const credentialSavedMessage = (ref) => ref?.startsWith('browser:')
   ? '秘钥已保存在当前浏览器，请使用同一浏览器与酒馆地址读取'
-  : ref ? '秘钥已保存在酒馆账号' : '当前秘钥已清空';
+  : ref?.startsWith('account:') ? '秘钥已加密保存在酒馆账号，支持同账号换设备读取'
+    : ref ? '秘钥已保存在酒馆账号' : '当前秘钥已清空';

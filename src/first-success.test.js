@@ -5,7 +5,10 @@ import { FirstSuccessVerification } from './first-success.js';
 test('first success requires actual image, storage and matching chat load evidence from the same attempt', () => {
   const proof = new FirstSuccessVerification(), context = 'current-api:model:browser:chat';
   proof.recognize(context, ['binding']);
-  assert.deepEqual(proof.result(context, true), { recognized: true, generated: false, saved: false, inserted: false, status: '', failure: '', complete: false });
+  assert.deepEqual(proof.result(context, true), {
+    recognized: true, generated: false, saved: false, inserted: false, status: '', failure: '',
+    prepared: false, attemptKind: '', complete: false,
+  });
   proof.begin(context, { id: 'task', bindingId: 'binding', requestId: 'request' });
   proof.mark('task', 'saved', ['image']);
   assert.equal(proof.result(context, true).saved, false);
@@ -37,9 +40,30 @@ test('new attempts and configuration, storage, chat and manual scopes cannot bor
   assert.equal(proof.result('api:browser:one').saved, false);
   assert.match(proof.result('api:browser:one').failure, /保存尚未完成/);
   proof.mark('manual', 'saved', ['manual-image']);
+  proof.update('manual', 'completed');
   assert.equal(proof.result('api:browser:one').complete, true);
   assert.equal(proof.result('api:browser:one').failure, '');
+  assert.equal(proof.result('api:browser:one', true).attemptKind, 'manual');
   assert.equal(new FirstSuccessVerification().result('api:browser:one').complete, false);
+});
+
+test('chat onboarding reports a successful manual image attempt without claiming chat insertion', () => {
+  const proof = new FirstSuccessVerification(), context = 'api:browser:chat';
+  proof.begin(context, { id: 'manual' });
+  proof.mark('manual', 'generated'); proof.mark('manual', 'saved', ['image']);
+  proof.update('manual', 'completed');
+
+  assert.deepEqual(proof.result(context, true), {
+    recognized: false, generated: true, saved: true, inserted: false, status: 'completed', failure: '',
+    prepared: true, attemptKind: 'manual', complete: true,
+  });
+
+  proof.begin(context, { id: 'chat', bindingId: 'binding', requestId: 'request' });
+  proof.mark('chat', 'generated'); proof.mark('chat', 'saved', ['chat-image']);
+  assert.equal(proof.result(context, true).attemptKind, 'chat');
+  assert.equal(proof.result(context, true).complete, false);
+  proof.inserted(context, [{ bindingId: 'binding', requestId: 'request', imageIds: ['chat-image'] }]);
+  assert.equal(proof.result(context, true).complete, true);
 });
 
 test('save and display recovery clears stale errors without inventing image or chat evidence', () => {

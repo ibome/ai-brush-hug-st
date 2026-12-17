@@ -2,6 +2,7 @@ const BASE = '/api/plugins/linghuashi-storage';
 import { TASK_ACTIONS } from '../server/linghuashi-storage/task-ledger.mjs';
 import { REFERENCE_ACTIONS } from '../server/linghuashi-storage/reference-actions.mjs';
 import { BACKUP_ACTIONS } from '../server/linghuashi-storage/backup-records.mjs';
+const CREDENTIAL_ACTIONS = new Set(['credential/status', 'credential/read', 'credential/write']);
 import { createNativeStorage } from './native-storage.js';
 import { createBrowserTaskRequest } from './task-persistence.js';
 export const STORAGE_ACTIONS = new Set(['list', 'image/get', 'version/select', 'policy', 'cleanup', 'add', 'favorite', 'remove', 'audit',
@@ -14,9 +15,9 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     signal?.throwIfAborted();
     if (!isActive()) throw new DOMException('页面正在离开，已停止发起存储请求', 'AbortError');
   }
-  function requestSignal() {
+  function requestSignal(timeout = 120000) {
     assertActive();
-    const deadline = AbortSignal.timeout(120000);
+    const deadline = AbortSignal.timeout(timeout);
     if (!signal) return deadline;
     if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, deadline]);
     const controller = new AbortController();
@@ -28,7 +29,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     deadline.addEventListener('abort', stop, { once: true });
     return controller.signal;
   }
-  async function api(url, body, { missing = false } = {}) {
+  async function api(url, body, { missing = false, credential = false } = {}) {
     assertActive();
     const headers = getHeaders();
     if (!headers) throw new Error('酒馆请求验证尚未就绪');
@@ -36,7 +37,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     try {
       response = await request(url, {
         method: 'POST', headers, body: JSON.stringify(body), credentials: 'same-origin',
-        cache: 'no-store', signal: requestSignal(),
+        cache: 'no-store', signal: requestSignal(credential ? 8000 : undefined), ...(credential ? { redirect: 'error' } : {}),
       });
     } catch (error) { error.scope = 'tavern-storage'; throw error; }
     signal?.throwIfAborted();
@@ -92,7 +93,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
   }
   return async (action, body = {}) => {
     assertActive();
-    if (!STORAGE_ACTIONS.has(action)) throw new Error('未知服务器存储操作');
+    if (!STORAGE_ACTIONS.has(action) && !CREDENTIAL_ACTIONS.has(action)) throw new Error('未知服务器存储操作');
     if (action === 'comic/chapter-get' || action === 'comic/chapter-put') return native(action, body);
     if (action === 'components/status') {
       try {
@@ -110,6 +111,15 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
       return { ...summary, enhanced: !enhancedSupported ? 'unsupported' : status?.restricted ? 'denied' : status?.unavailable ? 'error' : status ? 'installed' : 'missing',
         componentVersion: typeof status?.version === 'string' ? status.version : '', componentProtocol: status?.protocol || 0,
         componentHttpStatus: status?.status || 0, taskStorage: status && !status.restricted && !status.unavailable ? 'server' : 'browser' };
+    }
+    if (CREDENTIAL_ACTIONS.has(action)) {
+      const isStatus = action === 'credential/status';
+      if (!enhancedSupported) {
+        if (isStatus) return { available: false };
+        throw Object.assign(new Error('当前客户端不支持酒馆账号秘钥库'), { status: 503 });
+      }
+      const result = await enhanced(action, { ...body, expectedAccount: account }, { missing: isStatus, credential: true });
+      return result ?? { available: false };
     }
     const detected = await component(), available = detected?.restricted ? null : detected;
     if (TASK_ACTIONS.includes(action)) {
