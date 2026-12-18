@@ -106,10 +106,11 @@ export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '',
           ${plan.reason ? `<p class="assistant-context">${esc(plan.reason)}</p>` : ''}
           ${tools.lint || ''}
           ${tools.scene || ''}
+          <p class="assistant-context">点「生成当前画面」直接使用这里的提示词。要在生图工坊接着编辑，再载入生图参数。</p>
           <div class="assistant-actions">${command('assistant-apply', 'replace', '载入生图参数', busy || !plan.positive)}
             ${command('assistant-workshop', 'arrow-right', '带入生图工坊', busy || !plan.positive)}
             ${command('assistant-comic', 'panels-top-left', '带入漫画剧情', busy)}
-            ${command('assistant-draw', 'image-plus', '生成图片', busy || !plan.positive || !state.enabled, true)}
+            ${command('assistant-draw', 'image-plus', '生成当前画面', busy || !plan.positive || !state.enabled, true)}
             ${shots.length > 1 && ui.binding?.slot === 0 ? command('assistant-draw-all', 'images', '生成全部配图', busy || !state.enabled) : ''}
             ${command('assistant-copy', 'copy', '复制提示词', !plan.positive)}
             ${ui.binding ? command('assistant-save-draft', 'save', '保存聊天草稿', busy) : ''}

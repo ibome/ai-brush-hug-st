@@ -745,7 +745,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     } catch (error) { notice(error.message); }
   }
 
-  async function request(entry, automatic, draftPlan) {
+  async function request(entry, automatic, draftPlan, { replaceAssistantPrompts = false } = {}) {
     const smart = entry.binding.kind === 'smart';
     const assistant = normalizeAssistant(settings().assistant);
     if (!store || !isCurrent(entry) || (automatic && !(smart ? assistant.autoPrompt : settings().auto))) return;
@@ -784,6 +784,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         Promise.resolve(send(draftPlan ? 'linghuashi:chat-draft-generate' : smart ? 'linghuashi:chat-assist' : 'linghuashi:chat-generate', {
           requestId, prompt: entry.prompt, binding: entry.binding, automatic,
           plan: draftPlan,
+          replaceAssistantPrompts: Boolean(draftPlan && replaceAssistantPrompts),
           previous: smart ? entry.previous : undefined,
           openEditor: entry.openEditor === true,
           storageLocation: record.storageLocation,
@@ -815,7 +816,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     void request(entry, false, entry.record.assistant);
   }
 
-  async function prepareSmartChildren(entry, plan, { reset = false, start = false, automatic = false } = {}) {
+  async function prepareSmartChildren(entry, plan, { reset = false, start = false, automatic = false, replaceAssistantPrompts = false } = {}) {
     if (entry.binding.kind !== 'smart' || entry.binding.slot !== 0) return;
     const shots = illustrationPlans(plan);
     for (let index = 1; index < shots.length; index++) {
@@ -830,7 +831,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       const child = { ...slot, message: entry.message, text: entry.text, prompt: shot.positive, requestId, record };
       await updateRecord(child, { status: 'drafted', assistant: shot });
       entries.set(slot.binding.id, child);
-      if (start) void request(child, automatic, shot);
+      if (start) void request(child, automatic, shot, { replaceAssistantPrompts });
     }
   }
 
@@ -858,7 +859,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         await updateRecord({ ...target, requestId: target.record.requestId }, {
           status: target.record.status === 'failed' ? 'failed' : 'drafted', assistant: data.plan,
         });
-        void request(target, false, data.plan); return;
+        void request(target, false, data.plan, { replaceAssistantPrompts: true }); return;
       }
       if (!isCurrent(entry) || !['drafted', 'skipped', 'failed'].includes(entry.record?.status)) {
         notice('原消息或草稿状态已变化，请在消息上重新操作'); return;
@@ -866,8 +867,8 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       await updateRecord({ ...entry, requestId: entry.record.requestId }, {
         status: entry.record.status === 'failed' ? 'failed' : 'drafted', assistant: data.plan, savedIds: [],
       });
-      if (data.allIllustrations) await prepareSmartChildren(entry, data.plan, { start: true });
-      void request(entry, false, data.plan);
+      if (data.allIllustrations) await prepareSmartChildren(entry, data.plan, { start: true, replaceAssistantPrompts: true });
+      void request(entry, false, data.plan, { replaceAssistantPrompts: true });
       return;
     }
     if (data.type === 'linghuashi:chat-validate') {

@@ -356,7 +356,7 @@ export async function requestAssistantAPI(settings, key, messages, options) {
   return parseAssistantResult(await requestAssistantText(settings, key, messages, options));
 }
 
-export function applyAssistantPlan(snapshot, plan, settings) {
+export function applyAssistantPlan(snapshot, plan, settings, { replacePrompts = false } = {}) {
   const options = normalizeAssistant(settings);
   const result = structuredClone(snapshot);
   const params = result.params || result.config.params;
@@ -367,11 +367,11 @@ export function applyAssistantPlan(snapshot, plan, settings) {
     delete result.characterScene.applied;
   }
   const naturalOpenAI = result.provider === 'openai' && !/nai-diffusion/i.test(params.model || '');
-  const existing = params.positive?.trim() || '';
+  const existing = replacePrompts ? '' : params.positive?.trim() || '';
   const alreadyApplied = existing === plan.positive.trim()
     || naturalOpenAI && existing === `${plan.positive.trim()}\nAvoid: ${params.negative?.trim() || ''}`;
   params.positive = [alreadyApplied ? '' : existing, plan.positive.trim()].filter(Boolean).join(', ');
-  params.negative = [...new Set([params.negative?.trim(), plan.negative.trim()].filter(Boolean))].join(', ');
+  params.negative = [...new Set([replacePrompts ? '' : params.negative?.trim(), plan.negative.trim()].filter(Boolean))].join(', ');
   if (naturalOpenAI && params.negative) {
     params.positive += `\nAvoid: ${params.negative}`;
   }

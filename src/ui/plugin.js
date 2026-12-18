@@ -1305,9 +1305,9 @@ function primaryPageAction() {
   if (state.page === 'assistant') {
     if (assistantUI.busy) return button('square', '取消', 'assistant-cancel', 'secondary');
     return button(currentAssistantPlan()?.positive.trim() ? 'image-plus' : 'sparkles',
-      currentAssistantPlan()?.positive.trim() ? '生成图片' : '生成提示词',
+      currentAssistantPlan()?.positive.trim() ? '生成当前画面' : '生成提示词',
       currentAssistantPlan()?.positive.trim() ? 'assistant-draw' : 'assistant-generate', 'primary',
-      `aria-label="${currentAssistantPlan()?.positive.trim() ? '快捷生成图片' : '快捷生成提示词'}" ${!state.enabled ? 'disabled' : ''}`);
+      `aria-label="${currentAssistantPlan()?.positive.trim() ? '快捷生成当前画面' : '快捷生成提示词'}" ${!state.enabled ? 'disabled' : ''}`);
   }
   if (state.page === 'comic' && comicPanel.tab === 'read') return '';
   if (state.page === 'comic') return guideCommand('comic-next', '继续当前步骤', 'arrow-right',
@@ -1975,10 +1975,7 @@ function applyAssistantToParameters() {
   const plan = currentAssistantPlan();
   if (!plan?.positive) throw new Error('请先准备提示词');
   const snapshot = captureSnapshot(state);
-  const params = snapshot.params || snapshot.config.params;
-  params.positive = ''; params.negative = '';
-  if (snapshot.characterScene) delete snapshot.characterScene.applied;
-  restoreSnapshot(state, applyAssistantPlan(snapshot, plan, state.assistant));
+  restoreSnapshot(state, applyAssistantPlan(snapshot, plan, state.assistant, { replacePrompts: true }));
   const applied = state.provider === 'comfyui' ? state.comfyui.params : state[state.provider];
   creationPromptOrigin = { provider: state.provider, label: '与已应用的助手草稿相同',
     params: { positive: applied.positive, negative: applied.negative } };
@@ -4415,6 +4412,7 @@ export function receiveChatCommand(data) {
         chatPost('linghuashi:chat-task', { requestId: data.requestId, status: 'failed', error: error.message }); return;
       }
       request.assistantOptions = normalizeAssistant(state.assistant);
+      request.replaceAssistantPrompts = data.replaceAssistantPrompts === true;
     }
     chatRequests.set(request.requestId, request); chatInbox.push(request);
     reportChatPreparation(request, 'inbox');
@@ -4688,7 +4686,9 @@ async function enqueueGeneration(request, assistantResult, imageEdit) {
   };
   if (assistantPlan) {
     try {
-      snapshot = applyAssistantPlan(snapshot, assistantPlan, request?.assistantOptions || assistantResult?.options || state.assistant);
+      snapshot = applyAssistantPlan(snapshot, assistantPlan, request?.assistantOptions || assistantResult?.options || state.assistant, {
+        replacePrompts: Boolean(assistantResult) || request?.replaceAssistantPrompts === true,
+      });
       snapshot.assistant = assistantPlan;
     } catch (error) { report('failed', error.message); return; }
   }

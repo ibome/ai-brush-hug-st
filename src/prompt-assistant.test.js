@@ -554,3 +554,39 @@ test('Tavern text rejects concurrent generation and does not expose upstream sec
   await host.receive({ requestId: 'request-A', action: 'text', messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }] });
   assert.equal(called, 0); assert.match(responses[0].error, /等待/);
 });
+
+test('generating a selected assistant shot replaces previously loaded prompts without changing the workshop', () => {
+  const shot = { ...result, positive: 'new character, moonlit harbor', negative: '' };
+  for (const provider of ['novelai', 'openai', 'sdwebui', 'comfyui']) {
+    const params = { model: provider === 'openai' ? 'gpt-image-1' : 'image-model', artist: 'artist:sample',
+      positive: 'previous scene, old character', negative: 'avoid harbor', seed: 42, width: 1024, height: 1024 };
+    const snapshot = provider === 'comfyui'
+      ? { provider, config: { params, mapping: { positive: '6.inputs.text' } } } : { provider, params };
+    const before = structuredClone(snapshot);
+    const output = applyAssistantPlan(snapshot, shot, {}, { replacePrompts: true });
+    const actual = output.params || output.config.params;
+    assert.equal(actual.positive, shot.positive, provider);
+    assert.equal(actual.negative, '', provider);
+    for (const key of ['model', 'seed', 'width', 'height', 'artist']) assert.equal(actual[key], params[key], provider);
+    assert.deepEqual(snapshot, before, provider);
+  }
+});
+
+test('direct generation from a new assistant draft discards the previous load and its frozen cast', () => {
+  const snapshot = { provider: 'openai', params: { model: 'gpt-image-1', positive: 'old workshop prompt', negative: 'old negative' } };
+  const first = { ...result, characterIds: ['old'], characterScene: { entries: [
+    { profileId: 'old', profile: { id: 'old', name: 'Old lead', tags: 'purple hair', lockAppearance: true } },
+  ] } };
+  const second = { ...result, positive: 'desert at dawn', negative: 'rain', characterIds: ['new'], characterScene: { entries: [
+    { profileId: 'new', profile: { id: 'new', name: 'New lead', tags: 'white hair', lockAppearance: true } },
+  ] } };
+  const loaded = applyAssistantPlan(snapshot, first, {}, { replacePrompts: true });
+  const current = applyAssistantPlan(loaded, second, {}, { replacePrompts: true });
+  assert.match(current.params.positive, /desert at dawn\nAvoid: rain/);
+  assert.match(current.params.positive, /white hair/);
+  assert.doesNotMatch(current.params.positive, /rainy window|purple hair|old workshop prompt/);
+  assert.equal(current.characterScene.baseNegative, 'rain');
+  const repeat = applyAssistantPlan(loaded, second, {}, { replacePrompts: true });
+  assert.deepEqual(repeat, current);
+  assert.match(loaded.params.positive, /rainy window/);
+});
