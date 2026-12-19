@@ -3191,7 +3191,11 @@ const releasePanel = new ReleasePanel({
   getTheme: () => state.characterTheme,
   onChange: refreshUpdateNavigation,
   beforeUpdate: async () => {
-    await backupPanel.flush();
+    // Updating the extension must not re-save every credential first. On a
+    // newly installed or partially configured Tavern account, the optional
+    // account credential vault can reject that write even though the Tavern
+    // extension API itself is available. Configuration and credentials are
+    // already persisted by their own debounced save paths.
     await backupPanel.ready();
     if (backupPanel.active() || backupPanel.ui.busy) throw new Error('请等待当前生图、助手、编辑或备份任务完成后再更新');
     const records = await backupPanel.tasks();
