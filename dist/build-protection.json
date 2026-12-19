@@ -1,64 +1,64 @@
 {
-  "version": "0.26.21",
-  "build": "20261219-assistant-current-shot-r1",
+  "version": "0.26.22",
+  "build": "20261219-passage-r1",
   "profile": "light-identifiers-v1",
   "sourceMaps": false,
   "files": [
     {
-      "name": "assets/config-CmNCm3IE.js",
+      "name": "assets/config-BguY9v49.js",
       "protected": true,
-      "beforeBytes": 133188,
-      "bytes": 201281,
-      "sha256": "b705b60db1e45a844cfdde7d30ec7ebd42ba807cc779efd83da082b530997c5c"
+      "beforeBytes": 133524,
+      "bytes": 201838,
+      "sha256": "11a24d844e0a402c9c12a01e9dd898323bba45c4ea40d7bc273f8dfef78914cb"
     },
     {
-      "name": "assets/plugin-Dl0_WjaX.js",
+      "name": "assets/plugin-DquJdZad.js",
       "protected": true,
-      "beforeBytes": 1037723,
-      "bytes": 1532226,
-      "sha256": "08fb1fdaef59af8eb25541c3e17257b1a072124a72a80394995ede4f9ae1be07"
+      "beforeBytes": 1039770,
+      "bytes": 1535374,
+      "sha256": "0a5c9d7baf2f341b8fc576dd2652143dd9fe72821b5060fdce0fb9410347d6ca"
     },
     {
-      "name": "assets/preload-helper-B69N9vDY.js",
+      "name": "assets/preload-helper-BC5BpXz0.js",
       "protected": true,
       "beforeBytes": 3232,
-      "bytes": 5615,
-      "sha256": "dca3d6c662325ef123bf10cfabb89c49af94e81e43b09c4726f3634193e81ef1"
+      "bytes": 5598,
+      "sha256": "dc74e46e88c9c24ff6116faee09efc803dbb59236233d24cfb965e5a8372ff1c"
     },
     {
-      "name": "assets/rolldown-runtime-6nsaTnCr.js",
+      "name": "assets/rolldown-runtime-B_zFTxM_.js",
       "protected": true,
       "beforeBytes": 1106,
-      "bytes": 2144,
-      "sha256": "b92cece9f14e5f7aa997c0d73a50b23c6f5a0b64f01a2dbf3b2dd53352b447b6"
+      "bytes": 2129,
+      "sha256": "91d6f78b93e476f42303b5b97c5e3a3c1a39b3b9971c56af4d782f1c90d42757"
     },
     {
-      "name": "assets/ui-CBy8NzZ3.js",
+      "name": "assets/ui-DO61ye3o.js",
       "protected": true,
       "beforeBytes": 3263,
-      "bytes": 4966,
-      "sha256": "dbb5fc05463a4e7f15fb325f35ca1d50b490495416941afe8ca54323ca5a25f0"
+      "bytes": 4953,
+      "sha256": "618f16b3b1f3a0ca586c481a960b8bf70e9bfd3ab4289df1631a09a6c6477d15"
     },
     {
-      "name": "assets/update-mascots-Bf_EqR0a.js",
+      "name": "assets/update-mascots-DBsWnEYe.js",
       "protected": true,
-      "beforeBytes": 143683,
-      "bytes": 227668,
-      "sha256": "c4259438deda2dc9cd9c578e84f0ae01c3b1ace1de5680504ac9568d2ad6d2e4"
+      "beforeBytes": 145384,
+      "bytes": 230498,
+      "sha256": "f908e8258ce124e27f799ea8fe7850f7330f5f74eb6c36c264f068774286e4b8"
     },
     {
-      "name": "assets/vendor-Cycugmx-.js",
+      "name": "assets/vendor-BoxraFUT.js",
       "protected": false,
       "beforeBytes": 124550,
-      "bytes": 124805,
-      "sha256": "9a5916372027c7ef1aac60bf6f7a7751e9e57eb5ad26e81496da4e547ca22207"
+      "bytes": 124790,
+      "sha256": "8c5e0fd64420620b7adbac2eb47ec66346022ce4570bef5f7cd1af09b2c9c769"
     },
     {
       "name": "index.js",
       "protected": true,
-      "beforeBytes": 100920,
-      "bytes": 160281,
-      "sha256": "9c65447a2ed855b2b21640ba7ce4ad923405ca102ddaf9f8cc16f67b4fa01507"
+      "beforeBytes": 111767,
+      "bytes": 178241,
+      "sha256": "d5192b3ecf763433c0f58e4bc379938bd93e0744746fb8bea2947f38c9224897"
     }
   ]
 }
