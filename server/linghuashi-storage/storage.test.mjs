@@ -83,6 +83,22 @@ test('concurrent writes preserve both records and only one chat reservation wins
   assert.equal(await service.dispatch(account, 'chat/update', { id: bound.id, requestId: first.requestId, value: { status: 'failed' } }), null);
 });
 
+test('re-generating a selected passage preserves its saved insertion anchor', async (t) => {
+  const { user, service } = await fixture(t);
+  const account = await user('account-a');
+  const passage = { ...bound, kind: 'smart', slot: 4 };
+  const first = await service.dispatch(account, 'chat/reserve', { binding: passage, requestId: 'first-job' });
+  const anchor = '第3段：她推开了餐厅的门。';
+  await service.dispatch(account, 'chat/update', { id: passage.id, requestId: first.requestId,
+    value: { status: 'completed', savedIds: ['old-image'],
+      assistant: { shouldDraw: true, positive: 'girl opening a door', anchor } } });
+
+  const retry = await service.dispatch(account, 'chat/reserve', { binding: passage, requestId: 'retry-job',
+    force: true, previousRequestId: first.requestId });
+  assert.equal(retry.assistant.anchor, anchor);
+  assert.equal(retry.status, 'preparing');
+});
+
 test('batch saves recover without losing partial pictures or downgrading a completed task', async (t) => {
   const { user, service } = await fixture(t);
   const account = await user('account-a');

@@ -64,7 +64,8 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
     get: (id) => requestResult(db.transaction('meta', 'readonly').objectStore('meta').get(key(id))),
     reserve: (binding, requestId, force) => mutate(binding.id, (previous) => {
       if (previous && !force) return null;
-      return { binding, requestId, status: 'preparing', savedIds: [], updatedAt: Date.now() };
+      return { binding, requestId, status: 'preparing', savedIds: [],
+        ...(previous?.assistant ? { assistant: previous.assistant } : {}), updatedAt: Date.now() };
     }),
     update: (id, requestId, value) => mutate(id, (previous) => {
       if (!previous || previous.requestId !== requestId) return null;
@@ -108,10 +109,10 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
   let serverRows;
   const imageSnapshots = new Map();
   const freshImages = new Set();
-  const invalidateImages = (keepLoading = false) => {
-    if (!keepLoading || freshImages.has('browser')) browserRows = null;
-    if (!keepLoading || freshImages.has('server')) serverRows = null;
-    if (!keepLoading) imageSnapshots.clear();
+  const invalidateImages = (keepLoading = false, force = false) => {
+    if (force || !keepLoading || freshImages.has('browser')) browserRows = null;
+    if (force || !keepLoading || freshImages.has('server')) serverRows = null;
+    if (!keepLoading || force) imageSnapshots.clear();
     freshImages.clear();
   };
   const imageRows = (location) => {
@@ -250,7 +251,10 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
         syncedRecords.set(id, row);
       }
       if (row) {
-        invalidateImages(true);
+        // A list request may have started before the generation finished and
+        // resolve afterward with a stale snapshot. Discard in-flight lists when
+        // a task reports saved images so the chat card reloads the new result.
+        invalidateImages(true, value.status === 'completed' || Boolean(value.savedIds?.length));
         if (taskRecords.get(id)?.plan.chatRequestId === requestId) taskRecords.delete(id);
       }
       return remember(row, location);

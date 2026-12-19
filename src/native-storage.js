@@ -401,7 +401,8 @@ export function createNativeStorage({ api, read, account, now = Date.now, locks 
       if (!bound || !validImageId(body.requestId)) throw new Error('聊天任务参数无效');
       const previous = await getChat(bound.id);
       if (previous && (body.force !== true || previous.requestId !== body.previousRequestId)) return null;
-      const row = { binding: bound, requestId: body.requestId, status: 'preparing', savedIds: [], updatedAt: now() };
+      const row = { binding: bound, requestId: body.requestId, status: 'preparing', savedIds: [],
+        ...(previous?.assistant ? { assistant: previous.assistant } : {}), updatedAt: now() };
       await writeJSON(chatName(bound.id), row); chats.set(bound.id, row); return row;
     }
     if (action === 'chat/update') {

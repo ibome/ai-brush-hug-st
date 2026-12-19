@@ -68,6 +68,13 @@ export function normalizeAssistant(value = {}) {
   return result;
 }
 
+// Keep route/readiness callers on the same normalized assistant settings as
+// the actual task runner. Task-specific prompt rules are resolved later when
+// composing messages, so this helper deliberately does not mutate settings.
+export function assistantForTask(value = {}, _task = '') {
+  return normalizeAssistant(value);
+}
+
 export function assistantURLs(endpoint) {
   const value = endpoint.trim();
   let url;

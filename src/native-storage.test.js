@@ -276,6 +276,22 @@ test('chat pictures reconstruct after refresh and a completed binding cannot be 
   assert.equal((await fresh('backup/chats')).rows.length, 1);
 });
 
+test('native chat retry preserves the selected passage insertion anchor', async () => {
+  const f = memory(), a = f.native('a');
+  const passage = { ...bound, kind: 'smart', slot: 4 };
+  const first = await a('chat/reserve', { binding: passage, requestId: 'first-job' });
+  const anchor = '第3段：她推开了餐厅的门。';
+  await a('chat/update', { id: passage.id, requestId: first.requestId, value: {
+    status: 'completed', savedIds: ['old-image'],
+    assistant: { shouldDraw: true, positive: 'girl opening a door', anchor },
+  } });
+
+  const retry = await f.native('a')('chat/reserve', { binding: passage, requestId: 'retry-job',
+    force: true, previousRequestId: first.requestId });
+  assert.equal(retry.assistant.anchor, anchor);
+  assert.equal(retry.status, 'preparing');
+});
+
 test('native reference chunks are verified, persisted in the account and isolated', async () => {
   const f = memory(), a = f.native('a'), bytes = Uint8Array.from(Buffer.from(png, 'base64'));
   const id = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');

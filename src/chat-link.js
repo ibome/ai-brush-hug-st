@@ -821,8 +821,14 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     const smart = entry.binding.kind === 'smart';
     const assistant = normalizeAssistant(settings().assistant);
     if (!store || !isCurrent(entry) || (automatic && !(smart ? assistant.autoPrompt : settings().auto))) return;
-    if (preparingSlots.has(entry.binding.id)) return;
-    if ([...requests.values()].some((item) => item.binding.id === entry.binding.id && CHAT_PENDING.has(item.record?.status))) return;
+    if (preparingSlots.has(entry.binding.id)) {
+      if (!automatic) notice('正在准备这张配图，请稍候查看卡片状态');
+      return;
+    }
+    if ([...requests.values()].some((item) => item.binding.id === entry.binding.id && CHAT_PENDING.has(item.record?.status))) {
+      if (!automatic) notice('这张配图任务仍在处理中，请稍候；不要重复提交');
+      return;
+    }
     preparingSlots.add(entry.binding.id);
     scheduledRender(true);
     const execute = async (lock) => {
@@ -841,7 +847,10 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         && !window.confirm('这张配图有任务记录。请先核对服务端是否已经生成；继续会使用当前接口配置重新提交生图请求，可能再次计费。')) return;
       const requestId = randomUUID();
       const record = await store.reserve(entry.binding, requestId, Boolean(previous));
-      if (!record) { if (freshPassage) notice('选段任务已被其他页面占用，请重新选择'); return; }
+      if (!record) {
+        notice(freshPassage ? '选段任务已被其他页面占用，请重新选择' : '配图任务记录已变化，请刷新这条消息后重试');
+        return;
+      }
       if (!isCurrent(entry)) {
         await store.update(entry.binding.id, requestId, { status: 'cancelled' });
         return;

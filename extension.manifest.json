@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.22&build=20261219-passage-r1",
+  "js": "dist/index.js?ver=0.26.23&build=20261219-passage-r2",
   "author": "小波",
-  "version": "0.26.22",
+  "version": "0.26.23",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

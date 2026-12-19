@@ -358,7 +358,8 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
         if (previous && body.force !== true) return null;
         if (previous && previous.requestId !== body.previousRequestId) return null;
         const before = clone(entry.index);
-        const row = { binding: bound, requestId: body.requestId, status: 'preparing', savedIds: [], updatedAt: now() };
+        const row = { binding: bound, requestId: body.requestId, status: 'preparing', savedIds: [],
+          ...(previous?.assistant ? { assistant: previous.assistant } : {}), updatedAt: now() };
         entry.index.chats[bound.id] = row;
         try { await save(entry); } catch (error) { entry.index = before; throw error; }
         return row;
