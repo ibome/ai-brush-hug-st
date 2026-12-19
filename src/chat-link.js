@@ -1,14 +1,16 @@
 import { randomUUID } from './crypto-compat.js';
-import { bindImageSlots, bindSmartSlot, bindingIsCurrent, chatIdentity, CHAT_PENDING } from './chat.js';
+import { freePassageSlot, passageNumbers, rememberPassage, selectedPassage, pinPassage } from './chat-passage.js';
+import { createPassageToolbar } from './ui/chat-passage.js';
+import { bindAssistantSlot, isPassage, bindImageSlots, bindSmartSlot, bindingIsCurrent, chatIdentity, CHAT_PENDING } from './chat.js';
 import { normalizeAssistant } from './prompt-assistant.js';
 import { createChatSync, openChatStore } from './chat-storage.js';
 import { getCharacterTheme } from './ui/appearance.js';
 import { icon, paintIcons } from './icons.js';
-import { locatePromptRanges, replacePromptRange, restorePromptRange, locateSmartAnchors } from './chat-render.js';
+import { passageLines, locatePromptRanges, replacePromptRange, restorePromptRange, locateSmartAnchors } from './chat-render.js';
 import { illustrationPlans, selectedIllustration } from './assistant-workflow.js';
 import { versionGroupId } from '../server/linghuashi-storage/image-versions.mjs';
 import { chatImageBelongsTo, chatImageTaskBusy } from './chat-image-actions.js';
-import { quickCSS, quickTheme, quickButton, appendImageTools, editChatPrompt, copyChatPrompt, chooseChatSlots } from './ui/chat-quick.js';
+import { quickCSS, quickTheme, quickButton, appendImageTools, editChatPrompt, copyChatPrompt, chooseChatSlots, choosePassages } from './ui/chat-quick.js';
 import { renderGenerationTransition, transitionCSS } from './ui/generation-transition.js';
 import { generationTransitionState } from './generation-transition.js';
 import { apiError } from './extension-api.js';
@@ -80,6 +82,15 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       && (current.isFinished === true || current.isStopped === true)) generating = false;
     return generating;
   }
+  const passageToolbar = createPassageToolbar({ settings, notice, submit: startPassage,
+    resolve(root) {
+      if (destroyed || isGenerating() || !root.isConnected || !settings().enabled) return null;
+      const node = root.closest('.mes[mesid]');
+      if (mountedLayout.get(node)?.text !== root || node.querySelector('.edit_textarea')) return null;
+      const message = getContext().chat[Number(node.getAttribute('mesid'))];
+      return [...entries.values()].find((row) => row.message === message && !isPassage(row.binding) && isCurrent(row));
+    },
+  });
   const renderQueue = createChatRenderQueue(reconcileSafely, { blocked: isGenerating });
   const scheduledRender = renderQueue.schedule;
   function syncInBackground(chatKey, location) {
@@ -118,6 +129,8 @@ export function createChatLink({ account, getContext, settings, send, open, noti
           if (branchImages !== state || destroyed) return;
           const data = await store.readerData(null, { ancestors, refresh: false });
           state.lookup = indexBranchImages(data, ancestors);
+          state.passages = new Map();
+          for (const { chatBinding } of data.images) rememberPassage(state.passages, chatBinding);
         } finally {
           state.loading = false;
           state.refreshAt = Date.now() + 15000;
@@ -190,6 +203,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     if (turn !== revision || destroyed || isGenerating() || !store) return;
     const context = getContext();
     const options = settings();
+    if (!options.enabled) passageToolbar.hide();
     const chatKey = chatIdentity(context);
     const readRecord = (id) => store.get(id, { fast: true });
     const inherited = options.enabled && chatKey ? loadBranchImages(context, chatKey) : null;
@@ -225,6 +239,17 @@ export function createChatLink({ account, getContext, settings, send, open, noti
               }
               slots.push(child);
             }
+          }
+        }
+        if (slots.length) {
+          const branch = slots[0].binding.branch;
+          for (const number of passageNumbers(branch, store.passages, inherited && branchImages?.passages)) {
+            const slot = await bindAssistantSlot(context, message, number);
+            if (!slot) continue;
+            const record = await findRecord(slot);
+            if (!record) continue;
+            known.set(slot.binding.id, record);
+            slots.push(slot);
           }
         }
         for (const slot of slots) {
@@ -274,7 +299,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       const layout = new Map([...byNode].map(([node, rows]) => [node, {
         text: node.querySelector('.mes_text'),
         signature: JSON.stringify([options.inline !== false, options.characterTheme,
-          rows.map((entry) => [entry.binding.id, entry.record?.assistant?.anchor])]),
+          rows.map((entry) => [entry.binding.id, entry.record?.assistant?.anchor || entry.passage?.anchor])]),
       }]));
       const reuseLayout = layout.size === mountedLayout.size && cards.size === mountedCards.size
         && [...layout].every(([node, value]) => node.isConnected
@@ -318,7 +343,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
           placed.add(entry.binding.id);
         }
         const anchors = options.inline !== false
-          ? locateSmartAnchors(node.querySelector('.mes_text'), current.filter((entry) => entry.binding.kind === 'smart')) : [];
+          ? locateSmartAnchors(node.querySelector('.mes_text'), current.filter((entry) => entry.binding.kind === 'smart'), options.triggerPrefix, options.triggerSuffix) : [];
         for (const { entry, block, range } of anchors.reverse()) {
           const card = cards.get(entry.binding.id);
           card.dataset.placement = 'anchor';
@@ -348,7 +373,10 @@ export function createChatLink({ account, getContext, settings, send, open, noti
           const shadow = quick.attachShadow({ mode: 'open' }), style = document.createElement('style');
           style.textContent = `:host{display:inline-flex;color:inherit;font:inherit}svg{width:17px;height:17px}button{cursor:pointer;font:inherit}${quickCSS}`;
           const tools = document.createElement('span'); tools.className = 'message-quick';
-          tools.append(quickButton('image-plus', '给这条配图', () => { void illustrateMessage(current); }));
+          const whole = current.filter((entry) => !isPassage(entry.binding));
+          const picker = quickButton('scan-text', '选段配图', () => { void pickPassages(node, whole[0]); });
+          picker.classList.add('passage-button'); picker.append('选段');
+          tools.append(quickButton('image-plus', '给这条配图', () => { void illustrateMessage(whole); }), picker);
           shadow.append(style, tools); quickTheme(quick, options.characterTheme); paintIcons(shadow);
           (node.querySelector('.mes_buttons') || node.querySelector('.mes_block'))?.append(quick);
         }
@@ -372,6 +400,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       ['server', 'local'].includes(options.cacheLocation) ? 'server' : 'browser');
     if ((options.auto || assistant.autoPrompt) && !stopped) {
       for (const { entry } of visible.values()) {
+        if (isPassage(entry.binding)) continue;
         const smart = entry.binding.kind === 'smart';
         const eligible = smart ? assistant.autoPrompt && !generating : options.auto;
         if (eligible && pendingReplies.has(entry.message) && !entry.record) {
@@ -381,7 +410,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
             if (count % assistant.every !== 0) continue;
           }
           if (smart) entry.previous = [...visible.values()].map((item) => item.entry)
-            .filter((item) => context.chat.indexOf(item.message) < context.chat.indexOf(entry.message) && item.record?.assistant?.shouldDraw)
+            .filter((item) => !isPassage(item.binding) && context.chat.indexOf(item.message) < context.chat.indexOf(entry.message) && item.record?.assistant?.shouldDraw)
             .at(-1)?.record?.assistant || null;
           void request(entry, true);
         }
@@ -451,7 +480,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       checking, owned, pending, entry.progress,
       record && [record.status, record.phase, record.error, record.recoverable,
         record.taskId, record.requestId, record.savedIds, record.assistant, record.binding?.id]];
-    section.innerHTML = `<header><strong>${smart ? `灵画师 · 智能配图${entry.binding.slot ? ` ${entry.index + 1}` : ''}` : `灵画师 · 配图 ${entry.index + 1}`}</strong><span class="status"></span><div class="actions"></div></header><details class="prompt-details"><summary>提示词</summary><p class="prompt"></p></details>`;
+    section.innerHTML = `<header><strong>${isPassage(entry.binding) ? '灵画师 · 选段配图' : smart ? `灵画师 · 智能配图${entry.binding.slot ? ` ${entry.index + 1}` : ''}` : `灵画师 · 配图 ${entry.index + 1}`}</strong><span class="status"></span><div class="actions"></div></header><details class="prompt-details"><summary>提示词</summary><p class="prompt"></p></details>`;
     section.querySelector('.prompt').textContent = entry.prompt;
     if (smart && !record) {
       section.querySelector('strong').hidden = true;
@@ -487,7 +516,11 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         command('编辑提示词', 'pencil', () => openDraft(entry));
         command(record.status === 'failed' ? '重新生成' : '生成图片', 'sparkles', () => generateDraft(entry));
       } else if (record?.status !== 'completed') {
-        if (smart) command(record ? '重新分析' : '给这条配图', 'sparkles', () => { entry.openEditor = true; void request(entry, false); });
+        if (isPassage(entry.binding) && !entry.passage) {
+          command('重新选段', 'scan-text', () => {
+            const node = container.closest('.mes[mesid]'); if (node) void pickPassages(node, entry);
+          });
+        } else if (smart) command(record ? '重新分析' : '给这条配图', 'sparkles', () => { entry.openEditor = true; void request(entry, false); });
         else command(pending ? '核对后重试' : record ? '重新生成' : '生成图片', 'sparkles', () => { void request(entry, false); });
       }
     }
@@ -619,6 +652,42 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     finally { if (dialogSession === session) dialogSession = null; }
   }
 
+  async function pickPassages(node, entry) {
+    if (!entry || !isCurrent(entry) || isGenerating()) { notice('请等待角色回复完成后再选择段落'); return; }
+    const root = node.querySelector('.mes_text');
+    const options = settings();
+    const rows = passageLines(root, null, options.triggerPrefix, options.triggerSuffix);
+    if (!rows.length) { notice('这条回复没有可选的正文'); return; }
+    try {
+      const choice = await withDialog(entry, (signal) => choosePassages(rows, options.characterTheme, signal));
+      if (choice && node.isConnected && node.querySelector('.mes_text') === root) {
+        void startPassage(entry, selectedPassage(choice.selected), choice.editor);
+      }
+    } catch (error) { notice(error.message); }
+  }
+
+  const choosing = new Set();
+  async function startPassage(source, passage, openEditor) {
+    const key = source.binding.id;
+    if (choosing.has(key)) return;
+    choosing.add(key);
+    const waiting = setTimeout(() => {
+      if (isCurrent(source) && !destroyed) notice('正在准备选段配图，请稍候…');
+    }, 550);
+    try {
+      if (!isCurrent(source) || isGenerating()) throw new Error('当前回复已变化或正在输出，请稍后重新选择');
+      const context = getContext();
+      const slot = await freePassageSlot((number) => bindAssistantSlot(context, source.message, number),
+        async (candidate) => entries.has(candidate.binding.id) || preparingSlots.has(candidate.binding.id)
+          || await store.get(candidate.binding.id) || await branchImages?.lookup?.(context, source.message, candidate, ['server', 'browser']));
+      if (!isCurrent(source) || destroyed || isGenerating()) throw new Error('原回复已变化，请重新选择');
+      const entry = { ...slot, message: source.message, text: source.text, passage, openEditor };
+      // Reserve is still authoritative if another tab picked this free slot too.
+      void request(entry, false, null, { freshPassage: true });
+    } catch (error) { notice(error.message); }
+    finally { clearTimeout(waiting); choosing.delete(key); }
+  }
+
   async function illustrateMessage(rows) {
     const current = rows.filter(isCurrent);
     if (!current.length) return;
@@ -745,7 +814,10 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     } catch (error) { notice(error.message); }
   }
 
-  async function request(entry, automatic, draftPlan, { replaceAssistantPrompts = false } = {}) {
+  async function request(entry, automatic, draftPlan, { replaceAssistantPrompts = false, freshPassage = false } = {}) {
+    const passage = isPassage(entry.binding);
+    if (passage && !draftPlan && !entry.passage) { notice('请在原回复上重新选择段落'); return; }
+    if (passage && automatic) return;
     const smart = entry.binding.kind === 'smart';
     const assistant = normalizeAssistant(settings().assistant);
     if (!store || !isCurrent(entry) || (automatic && !(smart ? assistant.autoPrompt : settings().auto))) return;
@@ -757,6 +829,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       if (destroyed || !isCurrent(entry)) return;
       if (!lock && navigator.locks) { notice('这个配图任务已在其他标签页运行'); return; }
       const previous = await store.get(entry.binding.id);
+      if (previous && freshPassage) { notice('该位置已有配图任务，请重新选择'); return; }
       if (previous && automatic && !draftPlan) return;
       if (draftPlan && (!['drafted', 'failed'].includes(previous?.status) || previous.requestId !== entry.record?.requestId)) {
         notice('配图草稿已变化，请刷新消息后重试'); return;
@@ -768,23 +841,28 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         && !window.confirm('这张配图有任务记录。请先核对服务端是否已经生成；继续会使用当前接口配置重新提交生图请求，可能再次计费。')) return;
       const requestId = randomUUID();
       const record = await store.reserve(entry.binding, requestId, Boolean(previous));
-      if (!record) return;
+      if (!record) { if (freshPassage) notice('选段任务已被其他页面占用，请重新选择'); return; }
       if (!isCurrent(entry)) {
         await store.update(entry.binding.id, requestId, { status: 'cancelled' });
         return;
+      }
+      if (passage) {
+        entry.record = record;
+        entries.set(entry.binding.id, entry);
       }
       const current = { ...entry, requestId, record, invalidated: false };
       if (draftPlan) await store.update(entry.binding.id, requestId, { status: 'preparing', assistant: draftPlan });
       requests.set(requestId, current);
       preparingSlots.delete(entry.binding.id);
-      channel?.postMessage({ id: entry.binding.id });
+      channel?.postMessage({ id: entry.binding.id, ...(passage ? { passage: entry.binding } : {}) });
       scheduledRender(true);
       await new Promise((resolve) => {
         current.release = resolve;
         Promise.resolve(send(draftPlan ? 'linghuashi:chat-draft-generate' : smart ? 'linghuashi:chat-assist' : 'linghuashi:chat-generate', {
           requestId, prompt: entry.prompt, binding: entry.binding, automatic,
           plan: draftPlan,
-          replaceAssistantPrompts: Boolean(draftPlan && replaceAssistantPrompts),
+          replaceAssistantPrompts: passage || Boolean(draftPlan && replaceAssistantPrompts),
+          ...(passage && !draftPlan ? { passage: entry.passage } : {}),
           previous: smart ? entry.previous : undefined,
           openEditor: entry.openEditor === true,
           storageLocation: record.storageLocation,
@@ -839,7 +917,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     if (data.type === 'linghuashi:chat-current-assist') {
       const context = getContext();
       const message = [...context.chat].reverse().find((item) => !item.is_user && !item.is_system && typeof item.mes === 'string');
-      const entry = [...entries.values()].find((item) => item.message === message && item.binding.kind === 'smart');
+      const entry = [...entries.values()].find((item) => item.message === message && item.binding.kind === 'smart' && item.binding.slot === 0);
       if (!entry) { notice('请打开角色回复；已有生图标签的消息可直接使用原生图入口'); return; }
       entry.openEditor = true;
       void request(entry, false);
@@ -849,6 +927,13 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     const restored = candidate?.record?.binding?.id && candidate.record.binding.id !== candidate.binding.id ? null : candidate;
     const entry = requests.get(data.requestId) || (restored?.record?.requestId === data.requestId
       || restored && store?.hasImageRequest(restored.binding.id, data.requestId) ? restored : null);
+    if (isPassage(data.binding) && !entry && data.type === 'linghuashi:chat-draft-submit') {
+      notice('选段所在回复已变化，请回到原聊天重新选择'); return;
+    }
+    if (entry && isPassage(entry.binding) && data.plan && ['linghuashi:chat-draft-submit', 'linghuashi:chat-draft'].includes(data.type)) {
+      const anchor = entry.passage?.anchor || entry.record?.assistant?.anchor;
+      if (anchor) pinPassage(data.plan, anchor);
+    }
     if (entry && data.type === 'linghuashi:chat-draft-submit') {
       if (data.illustrationIndex > 0 && entry.binding.kind === 'smart' && entry.binding.slot === 0) {
         const child = await bindSmartSlot(getContext(), entry.message, data.illustrationIndex);
@@ -919,7 +1004,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
   // Slash commands can abort generation after STARTED without emitting ENDED.
   on(context.eventTypes.GENERATION_AFTER_COMMANDS ? 'GENERATION_AFTER_COMMANDS' : 'GENERATION_STARTED', (type, _options, dryRun) => {
     if (!dryRun && type !== 'quiet') {
-      stopped = false; generating = true;
+      passageToolbar.hide(); stopped = false; generating = true;
       const current = getContext().streamingProcessor;
       activeProcessor = current?.isFinished === false && !current.isStopped ? current : null;
       // Tavern owns the message DOM while streaming. Invalidate any in-flight
@@ -940,7 +1025,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
   for (const key of ['CHAT_CHANGED', 'CHAT_LOADED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED',
     'MESSAGE_DELETED', 'MORE_MESSAGES_LOADED', 'CHARACTER_MESSAGE_RENDERED',
     'MESSAGE_SWIPE_DELETED']) on(key, scheduledRender);
-  for (const key of ['CHAT_CHANGED', 'CHAT_LOADED']) on(key, () => reader.reset());
+  for (const key of ['CHAT_CHANGED', 'CHAT_LOADED']) on(key, () => { passageToolbar.hide(); reader.reset(); });
   const chat = document.getElementById('chat');
   function observeChat() {
     if (chat && !destroyed) observer?.observe(chat, { childList: true, characterData: true, subtree: true });
@@ -957,7 +1042,8 @@ export function createChatLink({ account, getContext, settings, send, open, noti
   }
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(`linghuashi-chat:${account}`);
-    channel.onmessage = () => {
+    channel.onmessage = (event) => {
+      if (store) rememberPassage(store.passages, event.data?.passage);
       if (branchImages) branchImages.refreshAt = 0;
       scheduledRender();
     };
@@ -1012,7 +1098,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('online', resume);
       document.removeEventListener('visibilitychange', resume);
-      reader.destroy();
+      passageToolbar.destroy(); reader.destroy();
       dialogSession?.controller.abort();
       channel?.close(); store?.close();
       for (const [type, handler] of listeners) context.eventSource.removeListener(type, handler);

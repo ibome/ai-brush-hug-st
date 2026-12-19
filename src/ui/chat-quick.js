@@ -96,7 +96,7 @@ export function appendImageTools({ container, controlsContainer = container, row
   }
 }
 
-function openDialog({ title, theme, signal, build, submit, submitLabel = '生成新版本' }) {
+function openDialog({ title, theme, signal, build, submit, submitLabel = '生成新版本', editLabel }) {
   signal?.throwIfAborted();
   return new Promise((resolve) => {
     const previousFocus = document.activeElement;
@@ -110,11 +110,16 @@ function openDialog({ title, theme, signal, build, submit, submitLabel = '生成
     build(dialog.querySelector('.quick-dialog-body'));
     const button = document.createElement('button'); button.type = 'submit';
     button.innerHTML = `${icon(submit ? 'sparkles' : 'check')}<span></span>`; button.querySelector('span').textContent = submitLabel;
-    dialog.querySelector('footer').append(button);
+    const footer = dialog.querySelector('footer');
+    if (editLabel) {
+      const edit = document.createElement('button'); edit.type = 'submit'; edit.value = 'edit';
+      edit.className = 'quick-edit'; edit.textContent = editLabel; footer.append(edit);
+    }
+    footer.append(button);
     let result = null;
     dialog.querySelector('form').addEventListener('submit', (event) => {
       event.preventDefault();
-      result = submit ? submit(new FormData(event.target)) : null;
+      result = submit ? submit(new FormData(event.target), event.submitter?.value) : null;
       if (result !== false) dialog.close();
     });
     const abort = () => dialog.close();
@@ -167,4 +172,31 @@ export function chooseChatSlots(entries, theme, signal) {
     const selected = data.getAll('slots').map((index) => entries[Number(index)]).filter(Boolean);
     return selected.length ? selected : false;
   } });
+}
+
+export function choosePassages(rows, theme, signal) {
+  let status;
+  return openDialog({ title: '选择段落配图', theme, signal, submitLabel: '直接生成', editLabel: '先编辑提示词',
+    build(body) {
+      const help = document.createElement('p'); help.className = 'passage-help';
+      help.textContent = '只分析勾选的正文，参考当前出场角色档案。多段合成一个画面，放在最后一段下方。';
+      const list = document.createElement('div'); list.className = 'passage-list';
+      status = document.createElement('span'); status.className = 'passage-count'; status.setAttribute('role', 'status');
+      status.textContent = '请选择段落';
+      rows.forEach((row, index) => {
+        const label = document.createElement('label'); label.className = 'quick-choice';
+        const choice = document.createElement('input'); choice.type = 'checkbox'; choice.name = 'paragraph'; choice.value = index;
+        const span = document.createElement('span'); span.textContent = row.text;
+        label.append(choice, span); list.append(label);
+      });
+      list.onchange = () => { status.textContent = '已选 ' + list.querySelectorAll('input:checked').length + ' 段'; };
+      body.append(help, list, status);
+    },
+    submit(data, mode) {
+      const selected = data.getAll('paragraph').map((index) => rows[Number(index)]);
+      if (!selected.length) { status.textContent = '请先勾选要画的段落'; return false; }
+      if (selected.map((row) => row.text).join('\n').length > 32000) { status.textContent = '已超出 32000 字，请减少段落'; return false; }
+      return { selected, editor: mode === 'edit' };
+    },
+  });
 }

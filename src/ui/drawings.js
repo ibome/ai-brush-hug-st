@@ -10,7 +10,8 @@ import { currentAccount, currentChat, storageKey, storageRequest } from '../runt
 import { normalizeCharacterScene, resolveCharacterScene } from '../character-profiles.js';
 import { ServerDrawingLibrary } from '../server-storage.js';
 import { cleanupPlan } from '../retention.js';
-import { validBinding } from '../chat.js';
+import { isPassage, validBinding } from '../chat.js';
+import { passageHint } from '../chat-passage.js';
 import { normalizeVersion, insertVersion, selectVersion, removeVersions, drawingGroups } from '../../server/linghuashi-storage/image-versions.mjs';
 import { normalizeBackupChats } from '../../server/linghuashi-storage/backup-records.mjs';
 import { REVIEW_LABELS } from '../prompt-workbench.js';
@@ -413,7 +414,10 @@ export class DrawingLibrary {
     const transaction = this.db.transaction('meta', 'readwrite'), done = transactionDone(transaction), store = transaction.objectStore('meta');
     for (const row of rows) {
       const key = `chat-slot:${row.binding.id}`, read = store.get(key);
-      read.onsuccess = () => { if (!read.result) store.put({ ...row, key }); };
+      read.onsuccess = () => {
+        if (!read.result) store.put({ ...row, key });
+        if (isPassage(row.binding)) store.put(passageHint(row.binding));
+      };
     }
     await done;
   }
