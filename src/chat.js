@@ -79,9 +79,19 @@ export async function bindImageSlots(context, message, prefix, suffix) {
   }));
 }
 
+// Smart slots 0–3 belong to full-reply plans. Passage slots use the remaining
+// storage-compatible indices, never replacing a tag or an automatic illustration.
+export const PASSAGE_FIRST = 4;
+export const isPassage = (binding) => binding?.kind === 'smart' && Number.isInteger(binding.slot)
+  && binding.slot >= PASSAGE_FIRST && binding.slot < CHAT_SLOT_LIMIT;
+
 export async function bindSmartSlot(context, message, slot = 0) {
+  return slot < PASSAGE_FIRST ? bindAssistantSlot(context, message, slot) : null;
+}
+
+export async function bindAssistantSlot(context, message, slot) {
   const chatKey = chatIdentity(context);
-  if (!chatKey || !eligibleMessage(message) || !Number.isInteger(slot) || slot < 0 || slot > 3) return null;
+  if (!chatKey || !eligibleMessage(message) || !Number.isInteger(slot) || slot < 0 || slot >= CHAT_SLOT_LIMIT) return null;
   const branch = await digest(message.mes);
   const swipe = Number.isSafeInteger(message.swipe_id) ? message.swipe_id : 0;
   const binding = { chatKey, branch, swipe, slot, kind: 'smart',

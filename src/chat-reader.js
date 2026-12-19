@@ -1,4 +1,5 @@
-import { bindImageSlots, bindSmartSlot, chatIdentity, digest, eligibleMessage } from './chat.js';
+import { passageReaderEnd } from './chat-passage.js';
+import { bindImageSlots, bindAssistantSlot, isPassage, chatIdentity, digest, eligibleMessage } from './chat.js';
 import { chatImageBelongsTo } from './chat-image-actions.js';
 import { branchParent, indexBranchImages } from './chat-branch.js';
 import { currentDrawing, versionGroupId } from '../server/linghuashi-storage/image-versions.mjs';
@@ -98,8 +99,9 @@ export async function buildReadingSnapshot(context, settings, data, range, signa
     const placements = [];
     if (eligibleMessage(message)) {
       const tagged = await bindImageSlots(context, message, settings.triggerPrefix || 'image###', settings.triggerSuffix || '###');
-      const candidates = !tagged.length && smartSlots.size ? smartSlots.get(await digest(body)) : null;
-      const slots = tagged.length ? tagged : (await Promise.all([...(candidates || [])].map((slot) => bindSmartSlot(context, message, slot)))).filter(Boolean);
+      const candidates = smartSlots.size ? smartSlots.get(tagged[0]?.binding.branch || await digest(body)) : null;
+      const smart = await Promise.all([...(candidates || [])].map((number) => bindAssistantSlot(context, message, number)));
+      const slots = [...tagged, ...smart.filter((slot) => slot && (!tagged.length || isPassage(slot.binding)))];
       for (const slot of slots) {
         let pictures = slotImages(slot.binding, data, index);
         let record = data.records.find((row) => sameBinding(row.binding, slot.binding));
@@ -107,12 +109,14 @@ export async function buildReadingSnapshot(context, settings, data, range, signa
           record = await inherited(context, message, slot, ['browser', 'server']);
           if (record) pictures = slotImages(record.binding, data, index, record);
         }
-        if (!tagged.length && !pictures.length) continue;
+        const isTag = slot.binding.kind !== 'smart';
+        if (!isTag && !pictures.length) continue;
         if (!pictures.length) pictures.push({ key: `pending:${slot.binding.id}`, index, missing: true, title: '此处暂无已保存配图' });
         images += pictures.length;
         if (images > READER_LIMITS.images) throw new Error('所选配图超过 600 张，请缩小楼层范围');
-        const position = tagged.length ? slot.start : anchorEnd(body, record?.assistant?.anchor);
-        placements.push({ start: position, end: tagged.length ? slot.end : position, slot: slot.binding.slot, images: pictures });
+        const position = isTag ? slot.start : isPassage(slot.binding)
+          ? passageReaderEnd(body, record?.assistant?.anchor) : anchorEnd(body, record?.assistant?.anchor);
+        placements.push({ start: position, end: isTag ? slot.end : position, slot: slot.binding.slot, images: pictures });
       }
     }
     messages.push({ index, name: String(message?.name || (message?.is_user ? '用户' : '角色')).slice(0, 120),

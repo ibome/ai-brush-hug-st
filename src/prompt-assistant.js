@@ -168,7 +168,8 @@ export function buildAssistantMessages({ settings, operation = 'generate', ruleT
     generate: 'Turn the description into an image prompt.',
     translate: 'Translate the input into an English image prompt. Preserve its meaning; do not add story details.',
     polish: 'Improve clarity and composition of the existing prompt without changing identity, scene or intent.',
-    illustrate: `Plan up to ${options.illustrationCount} distinct visual moments from the TARGET message, using preceding context only for continuity.`,
+    illustrate: context.passage ? 'Illustrate exactly one visual scene from the user-selected TARGET excerpt only. Preserve its action, people and setting. Drawing profiles supply appearance, not additional events.'
+      : `Plan up to ${options.illustrationCount} distinct visual moments from the TARGET message, using preceding context only for continuity.`,
   }[operation];
   const template = {
     scene: 'Prioritize the current action, environment, lighting and coherent composition.',
@@ -183,7 +184,7 @@ export function buildAssistantMessages({ settings, operation = 'generate', ruleT
     drawingDecision: decision,
     outputFormat: format === 'tags' ? 'positive and negative must be concise English comma-separated visual tags.' : 'positive must be a coherent English image description. negative contains English unwanted visual elements.',
     illustrationCount: options.illustrationCount,
-    illustrationRules: operation === 'illustrate' ? [
+    illustrationRules: operation === 'illustrate' && !context.passage ? [
       'Include anchor: an exact, unique sentence copied from TARGET, after which this picture should appear. Never rewrite the anchor.',
       ...(options.illustrationCount > 1 ? [
         `For multiple moments return {"shouldDraw":true,"reason":"简短中文说明","illustrations":[{"scene":"画面","positive":"English prompt","negative":"","aspect":"portrait|landscape|square","anchor":"exact TARGET sentence","characters":[]}]}. Maximum ${options.illustrationCount} illustrations, in narrative order. Fewer are allowed. Do not repeat a scene.`,
@@ -356,7 +357,7 @@ export async function requestAssistantAPI(settings, key, messages, options) {
   return parseAssistantResult(await requestAssistantText(settings, key, messages, options));
 }
 
-export function applyAssistantPlan(snapshot, plan, settings) {
+export function applyAssistantPlan(snapshot, plan, settings, { replacePrompts = false } = {}) {
   const options = normalizeAssistant(settings);
   const result = structuredClone(snapshot);
   const params = result.params || result.config.params;
@@ -367,11 +368,11 @@ export function applyAssistantPlan(snapshot, plan, settings) {
     delete result.characterScene.applied;
   }
   const naturalOpenAI = result.provider === 'openai' && !/nai-diffusion/i.test(params.model || '');
-  const existing = params.positive?.trim() || '';
+  const existing = replacePrompts ? '' : params.positive?.trim() || '';
   const alreadyApplied = existing === plan.positive.trim()
     || naturalOpenAI && existing === `${plan.positive.trim()}\nAvoid: ${params.negative?.trim() || ''}`;
   params.positive = [alreadyApplied ? '' : existing, plan.positive.trim()].filter(Boolean).join(', ');
-  params.negative = [...new Set([params.negative?.trim(), plan.negative.trim()].filter(Boolean))].join(', ');
+  params.negative = [...new Set([replacePrompts ? '' : params.negative?.trim(), plan.negative.trim()].filter(Boolean))].join(', ');
   if (naturalOpenAI && params.negative) {
     params.positive += `\nAvoid: ${params.negative}`;
   }

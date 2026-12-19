@@ -1,4 +1,5 @@
-import { bindSmartSlot, chatIdentity, digest, eligibleMessage } from './chat.js';
+import { PASSAGE_LIMIT } from './chat-passage.js';
+import { bindAssistantSlot, bindSmartSlot, isPassage, chatIdentity, digest, eligibleMessage } from './chat.js';
 import { normalizeAssistant } from './prompt-assistant.js';
 import { createTavernTextAccess } from './tavern-text.js';
 import { assistantPresetDirectory, resolveAssistantPreset, validateAssistantMessages } from './assistant-presets.js';
@@ -49,7 +50,7 @@ export async function findBoundMessage(context, binding) {
   for (const message of context.chat || []) {
     if (!eligibleMessage(message) || (message.swipe_id || 0) !== binding.swipe) continue;
     if (await digest(message.mes) !== binding.branch) continue;
-    const slot = await bindSmartSlot(context, message, binding.slot);
+    const slot = await bindAssistantSlot(context, message, binding.slot);
     if (slot?.binding.id === binding.id) return message;
   }
   return null;
@@ -94,7 +95,7 @@ export async function clearDrawingState(context, chatKey) {
   return { cleared: changed.length };
 }
 
-export async function collectAssistantContext(context, options, binding, previous, signal, selection) {
+export async function collectAssistantContext(context, options, binding, previous, signal, selection, passageText) {
   const settings = normalizeAssistant(options);
   if (settings.inputOnly && !binding) {
     signal?.throwIfAborted();
@@ -104,6 +105,18 @@ export async function collectAssistantContext(context, options, binding, previou
   const message = binding ? await findBoundMessage(context, binding)
     : [...(context.chat || [])].reverse().find(eligibleMessage);
   if (binding && !message) throw new Error('原消息已变化，请在当前回复上重新配图');
+  if (isPassage(binding)) {
+    // Never fall back to the full reply, even when reopening a stored draft.
+    signal?.throwIfAborted();
+    if (passageText !== undefined && (typeof passageText !== 'string' || passageText.length > PASSAGE_LIMIT)) {
+      throw new Error('选段内容无效，请重新选择不超过 32000 字的正文');
+    }
+    return { chatKey: binding.chatKey, characterAvatars: characterDirectory(context).avatars,
+      targetBinding: binding, target: passageText?.trim() || '', passage: true,
+      contextSelection: { chatKey: binding.chatKey, messages: [] },
+      messages: [], characters: [], world: '', previous: null, drawingState: [],
+      summary: { messages: 0, characters: 0, worldCharacters: 0 } };
+  }
   const index = message ? context.chat.indexOf(message) : context.chat?.length - 1;
   const picked = await selectAssistantMessages(context, index, settings, selection);
   const { messages } = picked;
@@ -186,7 +199,7 @@ export function createAssistantHost({ getContext, settings, post, isBusy = () =>
         value = comicSource(getContext(), data.range);
       } else if (data.action === 'context') {
         value = await collectAssistantContext(getContext(), { ...options, inputOnly: data.inputOnly === true },
-          data.binding, data.previous, controller.signal, data.contextSelection);
+          data.binding, data.previous, controller.signal, data.contextSelection, data.passageText);
       } else if (data.action === 'context-validate') {
         await validateContextSelection(getContext(), data.contextSelection);
         if (data.binding && !await findBoundMessage(getContext(), data.binding)) throw new Error('原消息已变化，请重新分析');

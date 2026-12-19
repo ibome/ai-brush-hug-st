@@ -1,10 +1,11 @@
-import { parseImageTags } from './chat.js';
+import { passageLocation } from './chat-passage.js';
+import { isPassage, parseImageTags } from './chat.js';
 
 const excluded = 'pre,code,script,style,textarea,[hidden],[aria-hidden="true"],.linghuashi-chat-images';
 const blocks = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'LI', 'UL', 'OL',
   'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR', 'TABLE']);
 
-function renderedText(root) {
+function renderedText(root, passage = false) {
   let text = '';
   const pieces = [];
   const newline = () => { if (text && !text.endsWith('\n')) text += '\n'; };
@@ -14,7 +15,10 @@ function renderedText(root) {
       text += node.data;
       pieces.push({ node, start, end: text.length });
     } else if (node.nodeType === 1) {
-      if (node.matches(excluded)) { newline(); return; }
+      if (passage && node.matches('.linghuashi-smart-entry,.linghuashi-chat-images,.linghuashi-message-quick')) return;
+      if (node.matches(excluded) || passage && node.matches('button,input,select,option,svg,iframe,[contenteditable="true"],.mes_reasoning')) {
+        newline(); return;
+      }
       if (node.tagName === 'BR') { text += '\n'; return; }
       const block = node !== root && blocks.has(node.tagName);
       if (block) newline();
@@ -84,7 +88,52 @@ export function locatePromptRanges(root, entries, prefix, suffix) {
   return pairs.sort((left, right) => left.start - right.start);
 }
 
-export function locateSmartAnchors(root, entries) {
+
+// Use the same rendered coordinates for the native selection, the paragraph
+// picker and redisplay. Markdown markup is not part of the visible text.
+export function passageLines(root, selection, prefix, suffix) {
+  if (!root || selection && (!root.contains(selection.startContainer) || !root.contains(selection.endContainer))) return [];
+  const { text, pieces } = renderedText(root, true);
+  const masked = text.split('');
+  for (const tag of parseImageTags(text, prefix, suffix)) masked.fill(' ', tag.start, tag.end);
+  const source = masked.join('');
+  let left = 0, right = text.length;
+  if (selection) {
+    const hit = pieces.filter(({ node }) => selection.intersectsNode(node));
+    if (!hit.length) return [];
+    left = hit[0].start + (hit[0].node === selection.startContainer ? selection.startOffset : 0);
+    right = hit.at(-1).node === selection.endContainer ? hit.at(-1).start + selection.endOffset : hit.at(-1).end;
+  }
+  const rows = [];
+  let number = 0, cursor = 0;
+  for (const line of source.matchAll(/[^\r\n]+/g)) {
+    if (!line[0].trim()) continue;
+    number++;
+    const end = line.index + line[0].trimEnd().length;
+    const value = source.slice(Math.max(left, line.index), Math.min(right, end)).trim();
+    if (!value) continue;
+    while (cursor < pieces.length && pieces[cursor].end < end) cursor++;
+    const piece = pieces[cursor];
+    if (piece && piece.start < end) rows.push({ number, text: value, node: piece.node, offset: end - piece.start });
+  }
+  return rows;
+}
+
+function passageAnchor(root, rows, entry) {
+  const row = passageLocation(rows, entry.record?.assistant?.anchor || entry.passage?.anchor);
+  if (!row) return [];
+  const range = root.ownerDocument.createRange();
+  range.setStart(row.node, row.offset); range.collapse(true);
+  let block = row.node.parentElement;
+  while (block && block !== root && !blocks.has(block.tagName)) block = block.parentElement;
+  if (block && block !== root) {
+    const rest = range.cloneRange(); rest.setEnd(block, block.childNodes.length);
+    if (!rest.toString().trim()) return [{ entry, block }];
+  }
+  return [{ entry, range }];
+}
+
+export function locateSmartAnchors(root, entries, prefix, suffix) {
   if (!root) return [];
   const { text, pieces } = renderedText(root);
   let compact = '';
@@ -94,7 +143,9 @@ export function locateSmartAnchors(root, entries) {
     compact += /\s/.test(text[index]) ? ' ' : text[index];
     offsets.push(index);
   }
+  let rows;
   return entries.flatMap((entry) => {
+    if (isPassage(entry.binding)) return passageAnchor(root, rows ||= passageLines(root, null, prefix, suffix), entry);
     const anchor = entry.record?.assistant?.anchor?.replace(/\s+/g, ' ').trim();
     if (!anchor || anchor.length < 2) return [];
     const start = compact.indexOf(anchor);

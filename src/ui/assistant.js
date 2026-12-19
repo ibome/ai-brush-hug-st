@@ -1,3 +1,4 @@
+import { isPassage } from '../chat.js';
 import { escapeHtml as esc } from '../config.js';
 import { icon } from '../icons.js';
 import { ASSISTANT_TEMPLATES } from '../prompt-assistant.js';
@@ -34,6 +35,7 @@ export function assistantModelChoices(settings, ui) {
 export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '', tools = {}) {
   const a = state.assistant;
   const draft = state.assistantDraft;
+  const passage = isPassage(ui.binding);
   const shots = illustrationPlans(draft);
   const index = Math.min(ui.illustrationIndex || 0, Math.max(0, shots.length - 1));
   const plan = draft ? selectedIllustration(draft, index) : null;
@@ -48,6 +50,8 @@ export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '',
     <div class="assistant-workspace">
       <section class="settings-band assistant-editor" aria-label="提示词编辑">
         <div class="settings-band-heading"><h2>${icon('pencil')}画面描述</h2>${ui.binding ? '<span class="settings-label">已关联聊天消息</span>' : ''}</div>
+        ${passage ? `<p class="assistant-context">选段配图 · 只处理本次输入并参考出场档案，不带入完整聊天、酒馆预设或世界书。翻译或重新生成提示词后仍会插回原段落。</p>
+          ${command('assistant-detach', 'x', '改为独立草稿', busy)}` : ''}
         ${field('输入描述或提示词', `<textarea rows="5" data-assistant-input maxlength="32000" aria-label="输入描述或提示词">${esc(state.assistantInput || '')}</textarea>`)}
         <div class="assistant-grid">
           ${field('提示词模板', options('template', a.template, ASSISTANT_TEMPLATES))}
@@ -73,7 +77,7 @@ export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '',
           <textarea rows="6" readonly spellcheck="false" aria-label="失败的模型回复">${esc(ui.failureResponse)}</textarea>
           ${tools.recovery || ''}
         </details>` : ''}
-        ${toggle('inputOnly', '仅处理本次输入', a.inputOnly)}
+        ${passage ? '' : toggle('inputOnly', '仅处理本次输入', a.inputOnly)}
         ${ui.summary ? `<p class="assistant-context">上下文 ${ui.summary.messages} 条 · 角色 ${ui.summary.characters} 个 · 世界书 ${ui.summary.worldCharacters} 字</p>` : ''}
         ${renderCharacterSelection(state, currentChat(), { compact: true,
           frozen: Boolean(state.characterSceneOverride) })}
@@ -82,7 +86,7 @@ export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '',
           ${shots.length > 1 ? `<div class="assistant-shot-tabs" role="tablist" aria-label="配图画面">${shots.map((shot, shotIndex) =>
             `<button type="button" role="tab" data-action="assistant-select-shot" data-shot-index="${shotIndex}" aria-selected="${index === shotIndex}" title="${esc(shot.scene || `画面 ${shotIndex + 1}`)}">画面 ${shotIndex + 1}</button>`).join('')}</div>` : ''}
           ${field('画面', `<textarea rows="2" data-assistant-result="scene" maxlength="2000" aria-label="画面">${esc(plan.scene || '')}</textarea>`)}
-          ${ui.binding || plan.anchor ? field('原文定位句', `<textarea rows="2" data-assistant-result="anchor" maxlength="1000" aria-label="原文定位句">${esc(plan.anchor || '')}</textarea>`) : ''}
+          ${passage ? `<p class="assistant-context">插图位置 · ${esc(plan.anchor || '原段落')}</p>` : ui.binding || plan.anchor ? field('原文定位句', `<textarea rows="2" data-assistant-result="anchor" maxlength="1000" aria-label="原文定位句">${esc(plan.anchor || '')}</textarea>`) : ''}
           ${field('正向提示词', `<textarea rows="5" data-assistant-result="positive" maxlength="32000" aria-label="助手正向提示词">${esc(plan.positive || '')}</textarea>`)}
           ${field('负面提示词', `<textarea rows="3" data-assistant-result="negative" maxlength="32000" aria-label="助手负面提示词">${esc(plan.negative || '')}</textarea>`)}
           ${plan.characterScene?.entries?.length ? `<div class="character-checks" role="group" aria-label="本图出场人物">${plan.characterScene.entries.map((entry) =>
@@ -106,10 +110,11 @@ export function renderAssistant(state, ui, presetPanel = '', workflowPanel = '',
           ${plan.reason ? `<p class="assistant-context">${esc(plan.reason)}</p>` : ''}
           ${tools.lint || ''}
           ${tools.scene || ''}
+          <p class="assistant-context">点「生成当前画面」直接使用这里的提示词。要在生图工坊接着编辑，再载入生图参数。</p>
           <div class="assistant-actions">${command('assistant-apply', 'replace', '载入生图参数', busy || !plan.positive)}
             ${command('assistant-workshop', 'arrow-right', '带入生图工坊', busy || !plan.positive)}
             ${command('assistant-comic', 'panels-top-left', '带入漫画剧情', busy)}
-            ${command('assistant-draw', 'image-plus', '生成图片', busy || !plan.positive || !state.enabled, true)}
+            ${command('assistant-draw', 'image-plus', '生成当前画面', busy || !plan.positive || !state.enabled, true)}
             ${shots.length > 1 && ui.binding?.slot === 0 ? command('assistant-draw-all', 'images', '生成全部配图', busy || !state.enabled) : ''}
             ${command('assistant-copy', 'copy', '复制提示词', !plan.positive)}
             ${ui.binding ? command('assistant-save-draft', 'save', '保存聊天草稿', busy) : ''}

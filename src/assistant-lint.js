@@ -59,7 +59,7 @@ export function checkAssistantPlan(plan, { target = null, shotIndex = 0 } = {}) 
     const appearance = entry?.profile?.lockAppearance ? '' : row.appearance;
     for (const message of conflicts(appearance)) add('conflict', `${entry?.profile?.name || row.profileId}：${message}`);
   }
-  if (shot.anchor) {
+  if (shot.anchor && !/^第\d+段：/.test(shot.anchor)) {
     if (target === null) add('anchor-unverified', '原文定位句尚未核对，请读取当前原文后检查');
     else {
       const source = compact(target), anchor = compact(shot.anchor), index = source.indexOf(anchor);

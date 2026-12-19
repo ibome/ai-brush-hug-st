@@ -1,3 +1,5 @@
+import { passageHint, rememberPassage } from './chat-passage.js';
+import { isPassage } from './chat.js';
 import { serverDrawing } from './server-storage.js';
 import { currentDrawing, groupVersions, selectVersion } from '../server/linghuashi-storage/image-versions.mjs';
 import { canRecoverGeneration } from './generation-recovery.js';
@@ -52,6 +54,7 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
     read.onsuccess = () => {
       result = change(read.result);
       if (result) store.put({ ...result, key: key(id) });
+      if (!read.result && isPassage(result?.binding)) store.put(passageHint(result.binding));
     };
     transaction.oncomplete = () => resolve(result);
     transaction.onabort = () => reject(transaction.error || new Error('聊天任务记录保存失败'));
@@ -84,6 +87,15 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
   });
   const locations = new Map();
   const records = new Map();
+  // Only hints: always re-bind to the message and check the actual record.
+  // Avoid twelve storage reads per visible message on every reconciliation.
+  const passages = new Map();
+  const hints = await requestResult(db.transaction('meta', 'readonly').objectStore('meta')
+    .getAllKeys(IDBKeyRange.bound('chat-passage:', 'chat-passage;')));
+  for (const hint of hints) {
+    const [, branch, number] = hint.split(':');
+    rememberPassage(passages, { kind: 'smart', branch, slot: Number(number) });
+  }
   const serverImages = new Set();
   let syncedChat;
   let syncedRecords = new Map();
@@ -145,6 +157,7 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
     return { ...row, storageLocation: location };
   };
   return {
+    passages,
     async readerData(chatKey, { ancestors = [], refresh = true } = {}) {
       if (refresh) invalidateImages();
       const keys = new Set([chatKey, ...ancestors].filter(Boolean));
@@ -179,11 +192,13 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
       if (serverRequest && chatKey) {
         const tasks = await serverRequest('task/list');
         allTasks = tasks.rows.filter((task) => task.plan.chatBinding?.chatKey === chatKey);
+        for (const task of allTasks) rememberPassage(passages, task.plan.chatBinding);
         taskRecords = new Map(allTasks
           .filter((task) => !task.plan.imageEdit).map((task) => [task.plan.chatBinding.id, task]));
       } else { allTasks = []; taskRecords.clear(); }
       if (mode() !== 'server' || !serverRequest || !chatKey) { syncedChat = null; return; }
       const rows = await serverRequest('chat/list', { chatKey });
+      for (const row of rows) rememberPassage(passages, row.binding);
       const next = new Map(rows.map((row) => [row.binding.id, row]));
       // A scan started before a local task report must not restore its old status.
       for (const [id, row] of syncedRecords) {
@@ -213,6 +228,13 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
       const row = location === 'server'
         ? await serverRequest('chat/reserve', { binding, requestId, force, previousRequestId: records.get(binding.id)?.requestId })
         : await local.reserve(binding, requestId, force);
+      if (row && isPassage(binding)) {
+        rememberPassage(passages, binding);
+        // This short index also restores native-server drafts before a picture exists.
+        if (location === 'server') {
+          await requestResult(db.transaction('meta', 'readwrite').objectStore('meta').put(passageHint(binding))).catch(() => {});
+        }
+      }
       if (row && location === 'server') {
         writes.set(binding.id, ++writeClock);
         syncedRecords.set(binding.id, row);

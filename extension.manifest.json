@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.20&build=20261217-account-credential-vault-r1",
+  "js": "dist/index.js?ver=0.26.22&build=20261219-passage-r1",
   "author": "小波",
-  "version": "0.26.20",
+  "version": "0.26.22",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

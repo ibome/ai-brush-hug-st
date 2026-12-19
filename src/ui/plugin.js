@@ -120,7 +120,8 @@ import { canRecoverGeneration } from '../generation-recovery.js';
 import { createTaskImageSync, startGenerationPolling } from '../generation-sync.js';
 import { TaskPersistence, createBrowserTaskRequest } from '../task-persistence.js';
 import '../styles/tasks.css';
-import { validBinding } from '../chat.js';
+import { validBinding, isPassage } from '../chat.js';
+import { pinPassage, passageOptions } from '../chat-passage.js';
 import chibiEating from '../assets/themes/whale/whale-girl-eating.webp';
 import chibiThinking from '../assets/themes/whale/whale-girl-thinking.webp';
 import chibiSad from '../assets/themes/whale/whale-girl-sad.webp';
@@ -518,7 +519,11 @@ const taskPromptPanel = new TaskPromptPanel({
         contextSelection: assistantContextPanel.selection }, { timeout: 20 });
       context.characterScene = state.characterSceneOverride ? snapshot.characterScene
         : resolveCharacterScene(state.characterProfiles, context.chatKey, context.characterAvatars);
-      base = buildAssistantMessages({ settings: options, operation, input: state.assistantInput.trim(), context,
+      if (context.passage) {
+        options = passageOptions(options); note = '选段配图 · 只使用本次输入及出场档案';
+        if (operation === 'illustrate') context.target = state.assistantInput.trim();
+      }
+      base = buildAssistantMessages({ settings: options, operation, input: context.passage && operation === 'illustrate' ? '' : state.assistantInput.trim(), context,
         target: { provider: snapshot.provider, model: params.model } });
     }
     return { messages: await prepareUtilityMessages(base, operation, options), note };
@@ -1305,9 +1310,9 @@ function primaryPageAction() {
   if (state.page === 'assistant') {
     if (assistantUI.busy) return button('square', '取消', 'assistant-cancel', 'secondary');
     return button(currentAssistantPlan()?.positive.trim() ? 'image-plus' : 'sparkles',
-      currentAssistantPlan()?.positive.trim() ? '生成图片' : '生成提示词',
+      currentAssistantPlan()?.positive.trim() ? '生成当前画面' : '生成提示词',
       currentAssistantPlan()?.positive.trim() ? 'assistant-draw' : 'assistant-generate', 'primary',
-      `aria-label="${currentAssistantPlan()?.positive.trim() ? '快捷生成图片' : '快捷生成提示词'}" ${!state.enabled ? 'disabled' : ''}`);
+      `aria-label="${currentAssistantPlan()?.positive.trim() ? '快捷生成当前画面' : '快捷生成提示词'}" ${!state.enabled ? 'disabled' : ''}`);
   }
   if (state.page === 'comic' && comicPanel.tab === 'read') return '';
   if (state.page === 'comic') return guideCommand('comic-next', '继续当前步骤', 'arrow-right',
@@ -1642,6 +1647,7 @@ async function loadAssistantScheme(id) {
 
 async function prepareAssistantMessages({ options, operation, input, context, snapshot, signal, trace }) {
   const params = snapshot.params || snapshot.config.params;
+  if (context.passage) options = passageOptions(options);
   return prepareUtilityMessages(buildAssistantMessages({ settings: options, operation, input, context,
     target: { provider: snapshot.provider, model: params.model } }), operation, options, signal, trace);
 }
@@ -1658,7 +1664,8 @@ async function reanalyzeSelectedScene(instruction, locks) {
   pendingSave.flush();
   const workspace = structuredClone(assistantWorkspace()), revision = assistantScenePanel.revision();
   const snapshot = captureSnapshot(state), controller = new AbortController();
-  const options = normalizeAssistant(state.assistant), trace = assistantDiagnosticPanel.start('polish', options);
+  const options = isPassage(workspace.binding) ? passageOptions(normalizeAssistant(state.assistant)) : normalizeAssistant(state.assistant);
+  const trace = assistantDiagnosticPanel.start('polish', options);
   assistantUI.busy = true; assistantUI.error = ''; assistantUI.failureTrace = null; assistantUI.controller = controller;
   render(true);
   try {
@@ -1679,6 +1686,7 @@ async function reanalyzeSelectedScene(instruction, locks) {
     await validateAssistantContext(context, controller.signal);
     if (revision !== assistantScenePanel.revision()) throw new Error('草稿或设置已变化，请重新分析此画面');
     const plan = replaceSelectedScene(workspace.plan, workspace.index, result, locks);
+    if (isPassage(workspace.binding)) pinPassage(plan, selected.anchor);
     trace.finish(null, 1);
     return { plan, context };
   } catch (error) { trace.finish(error); assistantUI.failureTrace = trace; throw error; }
@@ -1820,7 +1828,15 @@ async function runPromptAssistant(operation, request) {
   pendingSave.flush();
   if (assistantUI.busy) throw new Error('提示词助手正在处理，请稍候');
   if (!state.enabled) throw new Error('插件已关闭');
-  const input = state.assistantInput.trim();
+  // The selection, not any text left in the assistant, is the whole scene.
+  const bound = request?.binding || (operation !== 'illustrate' && isPassage(assistantUI.binding) ? assistantUI.binding : null);
+  const passage = isPassage(bound);
+  const requestId = request?.requestId || (passage ? assistantUI.requestId : null);
+  const anchor = request?.passage?.anchor || (passage ? currentAssistantPlan()?.anchor : null);
+  const input = passage && operation === 'illustrate' ? '' : state.assistantInput.trim();
+  if (passage && (!anchor || operation === 'illustrate' && !request?.passage?.text?.trim())) {
+    throw new Error('选段内容已失效，请回到原回复重新选择');
+  }
   if (operation !== 'illustrate' && !input) throw new Error('请先填写画面描述或提示词');
   const snapshot = captureSnapshot(state);
   const profileLibrary = structuredClone(state.characterProfiles);
@@ -1834,12 +1850,14 @@ async function runPromptAssistant(operation, request) {
   render(true);
   try {
     await saveAssistantKey();
-    const options = normalizeAssistant(state.assistant);
+    let options = normalizeAssistant(state.assistant);
     const settingsIdentity = JSON.stringify(options);
-    if (request?.binding?.slot > 0) options.illustrationCount = 1;
+    if (passage) options = passageOptions(options);
+    else if (request?.binding?.slot > 0) options.illustrationCount = 1;
     trace.step('context');
     reportChatPreparation(request, 'context');
-    const context = await assistantHostRequest('context', { binding: request?.binding, previous: request?.previous,
+    const context = await assistantHostRequest('context', { binding: bound, previous: request?.previous,
+      passageText: request?.passage?.text,
       inputOnly: options.inputOnly && operation !== 'illustrate',
       contextSelection: request?.automatic ? null : assistantContextPanel.selection },
       { signal: controller.signal, timeout: options.timeout });
@@ -1847,7 +1865,8 @@ async function runPromptAssistant(operation, request) {
     assistantUI.summary = context.summary;
     trace.context(context.summary);
     context.characterScene = options.inputOnly && operation !== 'illustrate' ? { version: 1, chatKey: '', entries: [] }
-      : frozenScene || resolveCharacterScene(profileLibrary, context.chatKey, context.characterAvatars);
+      : frozenScene && (!passage || frozenScene.chatKey === context.chatKey) ? frozenScene
+        : resolveCharacterScene(profileLibrary, context.chatKey, context.characterAvatars);
     snapshot.characterScene = structuredClone(context.characterScene);
     reportChatPreparation(request, 'preset');
     const messages = await prepareAssistantMessages({ options, operation, input, context, snapshot, signal: controller.signal, trace });
@@ -1865,9 +1884,10 @@ async function runPromptAssistant(operation, request) {
     trace.step('validate');
     reportChatPreparation(request, 'validate');
     if (settingsIdentity !== JSON.stringify(normalizeAssistant(state.assistant))) throw new Error('文字模型配置已改变，请重新分析');
-    if (operation === 'illustrate' && illustrationPlans(plan).length > options.illustrationCount) {
+    if ((passage || operation === 'illustrate') && illustrationPlans(plan).length > options.illustrationCount) {
       throw new Error('模型返回的画面数量超过设置，请减少配图数量后重新分析');
     }
+    if (passage) pinPassage(plan, anchor);
     // Profile snapshots always come from the local library, never model output.
     freezeIllustrationCharacters(plan, context.characterScene, options.rememberState ? context.drawingState : []);
     if (request && !await validateChatRequest(request)) throw new Error('原消息或自动配图设置已变化，操作已取消');
@@ -1888,9 +1908,11 @@ async function runPromptAssistant(operation, request) {
     controller.signal.throwIfAborted();
     trace.step('save');
     reportChatPreparation(request, 'draft');
-    replaceAssistantDraft(plan, { operation, input: operation === 'illustrate' ? plan.scene : input,
-      binding: request?.binding || null, requestId: request?.requestId || null });
-    assistantUI.lintTarget = operation === 'illustrate' ? context.target : null;
+    if (!passage || !request || request.openEditor) {
+      replaceAssistantDraft(plan, { operation, input: operation === 'illustrate' ? request?.passage?.text || plan.scene : input,
+        binding: bound, requestId });
+      assistantUI.lintTarget = operation === 'illustrate' ? context.target : null;
+    }
     trace.finish(null, illustrationPlans(plan).length);
     return { plan, options, snapshot };
   } catch (error) {
@@ -1913,12 +1935,13 @@ async function analyzeChat(request) {
     const result = await runPromptAssistant('illustrate', request);
     request.assistantPlan = result.plan; request.assistantOptions = result.options;
     request.assistantSnapshot = result.snapshot;
-    const generating = result.plan.shouldDraw && !request.openEditor && normalizeAssistant(state.assistant).autoImage;
+    const generating = result.plan.shouldDraw && !request.openEditor
+      && (isPassage(request.binding) || normalizeAssistant(state.assistant).autoImage);
     if (request.openEditor) {
       if (document.querySelector('#overlay-root .drawing-viewer')) closeDrawingViewer();
       assistantUI.binding = request.binding; assistantUI.requestId = request.requestId;
       state.assistantBinding = request.binding; state.assistantRequestId = request.requestId;
-      state.assistantInput = result.plan.scene; persist(); showPage('assistant');
+      state.assistantInput = request.passage?.text || result.plan.scene; persist(); showPage('assistant');
       chatPost('linghuashi:attention', { page: 'assistant' });
     }
     chatPost('linghuashi:chat-draft', { requestId: request.requestId, binding: request.binding, plan: result.plan, generating, analysis: true });
@@ -1975,10 +1998,7 @@ function applyAssistantToParameters() {
   const plan = currentAssistantPlan();
   if (!plan?.positive) throw new Error('请先准备提示词');
   const snapshot = captureSnapshot(state);
-  const params = snapshot.params || snapshot.config.params;
-  params.positive = ''; params.negative = '';
-  if (snapshot.characterScene) delete snapshot.characterScene.applied;
-  restoreSnapshot(state, applyAssistantPlan(snapshot, plan, state.assistant));
+  restoreSnapshot(state, applyAssistantPlan(snapshot, plan, state.assistant, { replacePrompts: true }));
   const applied = state.provider === 'comfyui' ? state.comfyui.params : state[state.provider];
   creationPromptOrigin = { provider: state.provider, label: '与已应用的助手草稿相同',
     params: { positive: applied.positive, negative: applied.negative } };
@@ -4415,6 +4435,7 @@ export function receiveChatCommand(data) {
         chatPost('linghuashi:chat-task', { requestId: data.requestId, status: 'failed', error: error.message }); return;
       }
       request.assistantOptions = normalizeAssistant(state.assistant);
+      request.replaceAssistantPrompts = data.replaceAssistantPrompts === true;
     }
     chatRequests.set(request.requestId, request); chatInbox.push(request);
     reportChatPreparation(request, 'inbox');
@@ -4566,7 +4587,7 @@ function confirmGeneration(snapshot, request) {
   return new Promise((resolve) => {
     overlay.innerHTML = `<dialog class="nai-preset-dialog generation-confirm" aria-label="确认生图提示词"><form>
       <header><h2>确认生图提示词</h2>${iconButton('x', '关闭', 'generation-close')}</header>
-      <p>${request?.binding ? `聊天配图 ${request.binding.slot + 1} · ` : request?.external ? `来自 ${esc(request.external)} · ` : ''}${esc(params.model || params.checkpoint || snapshot.config.name)} · ${params.n || params.nSamples || params.batchSize || 1} 张</p>
+      <p>${isPassage(request?.binding) ? '选段配图 · ' : request?.binding ? `聊天配图 ${request.binding.slot + 1} · ` : request?.external ? `来自 ${esc(request.external)} · ` : ''}${esc(params.model || params.checkpoint || snapshot.config.name)} · ${params.n || params.nSamples || params.batchSize || 1} 张</p>
       ${field('正向提示词', `<textarea name="positive" rows="5" maxlength="32000" ${snapshot.provider === 'comfyui' && !snapshot.config.mapping.positive ? 'readonly' : ''}>${esc(params.positive)}</textarea>`)}
       <footer>${button('x', '取消', 'generation-close', 'secondary')}<button type="submit" class="ui-button primary">${icon('sparkles')}<span>确认生成</span></button></footer>
     </form></dialog>`;
@@ -4688,7 +4709,9 @@ async function enqueueGeneration(request, assistantResult, imageEdit) {
   };
   if (assistantPlan) {
     try {
-      snapshot = applyAssistantPlan(snapshot, assistantPlan, request?.assistantOptions || assistantResult?.options || state.assistant);
+      snapshot = applyAssistantPlan(snapshot, assistantPlan, request?.assistantOptions || assistantResult?.options || state.assistant, {
+        replacePrompts: Boolean(assistantResult) || request?.replaceAssistantPrompts === true,
+      });
       snapshot.assistant = assistantPlan;
     } catch (error) { report('failed', error.message); return; }
   }
@@ -5081,9 +5104,16 @@ export function mountPlugin(root, next) {
       case 'artist-quick-apply':
         try { applyArtistEntry(state.artistLibrary.find((entry) => entry.id === host.querySelector('[data-artist-quick]').value),
           { mode: 'replace', quality: false, negative: false }); } catch (error) { toast(error.message); } break;
-      case 'assistant-generate': case 'assistant-translate': case 'assistant-polish':
+      case 'assistant-detach':
         assistantUI.binding = null; assistantUI.requestId = null;
         delete state.assistantBinding; delete state.assistantRequestId;
+        if (state.assistantDraft) pinPassage(state.assistantDraft, '');
+        persist(); render(true); break;
+      case 'assistant-generate': case 'assistant-translate': case 'assistant-polish':
+        if (!isPassage(assistantUI.binding)) {
+          assistantUI.binding = null; assistantUI.requestId = null;
+          delete state.assistantBinding; delete state.assistantRequestId;
+        }
         try { await runPromptAssistant(target.dataset.action.replace('assistant-', '')); }
         catch (error) { toast(error.message); } break;
       case 'assistant-illustrate':
