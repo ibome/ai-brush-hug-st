@@ -34,8 +34,9 @@ export function createCredentialVault({ account, storage, request, serverRequest
         if (status?.available === false && !status.encrypted) { probe.until = Date.now() + 30000; return false; }
         if (status?.available === true && status.encrypted === true && status.version === 1) return true;
         throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
-      }).catch(() => {
+      }).catch((error) => {
         if (accountVaultStatus === probe) accountVaultStatus = null;
+        if (error?.code === 'CREDENTIAL_LEGACY_ACCOUNT') throw credentialError(error.code);
         throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
       });
       accountVaultStatus = probe;
@@ -100,7 +101,14 @@ export function createCredentialVault({ account, storage, request, serverRequest
       try { sameReference = await read(provider, ref) === key; } catch {}
     }
     if (sameReference && !ref.startsWith('browser:')) return ref;
-    const store = await storageMode();
+    let store;
+    try { store = await storageMode(); }
+    catch (error) {
+      // Reusing an existing local key is not a new save. Do not downgrade a
+      // new or changed secret to plaintext when the account vault is unavailable.
+      if (sameReference && ref.startsWith('browser:') && error.code === 'CREDENTIAL_LEGACY_ACCOUNT') return ref;
+      throw error;
+    }
     let id;
     if (sameReference && store !== 'account') return ref;
     if (store === 'browser') return saveInBrowser(provider, key);

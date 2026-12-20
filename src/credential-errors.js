@@ -6,6 +6,7 @@ const messages = {
   CREDENTIAL_UNAVAILABLE: '当前浏览器的秘钥存储不可用，请到「调试工具」检查存储后重试',
   CREDENTIAL_MISSING: '无法读取此秘钥。如果它只保存在旧设备，请回原设备保存迁移；否则请在接口配置重新填写并保存',
   CREDENTIAL_ACCOUNT_STORAGE: '酒馆账号秘钥库暂不可用，请更新服务器存储组件并重启酒馆；旧浏览器秘钥请在原设备打开后保存迁移',
+  CREDENTIAL_LEGACY_ACCOUNT: '旧版增强组件无法为此账号保存秘钥。请管理员更新服务器组件至 0.22.1 或以上并重启酒馆，然后重新保存',
   CREDENTIAL_ACCOUNT_CONFLICT: '酒馆账号秘钥记录冲突或已达上限，请保留原设置并联系管理员检查',
   CREDENTIAL_SERVER: '酒馆秘钥接口暂时无法访问，请核对登录状态后重试',
   CREDENTIAL_INVALID: '秘钥或秘钥引用格式无效，请重新填写',

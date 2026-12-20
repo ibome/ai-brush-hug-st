@@ -153,6 +153,7 @@ export function storageDiagnosticConclusions(report) {
     findings.push('设置缓存与图片数据库的检查结果不同，请分别处理；设置缓存受限不等于图片数据库已满。');
   }
   if (report.configCacheAvailable === false) findings.push('当前页面曾发生设置缓存写入失败。小型试写通过也不代表完整设置能够保存；请核对酒馆账号同步状态并导出备份。');
+  if (rows.some(row => row.metrics?.enhanced === 'incompatible')) findings.push('酒馆已登录，旧版增强组件不支持当前账号。任务暂存本机，请管理员更新服务器组件至 0.22.1 或以上并重启酒馆。');
   if (rows.some((row) => row.code === 'UI_DELAY')) findings.push('本次采样观察到较长的页面调度延迟。可先改为顺序生图、减少同时生成张数或图片尺寸，再比较是否改善。');
   if (runtime.running > 1 || runtime.concurrency > 1 && runtime.generationMode === 'parallel') {
     findings.push('当前启用了并行生成。低内存设备可先使用顺序队列、并发 1、每次 1 张，减少图片解码及保存的同时开销。');
@@ -234,11 +235,11 @@ export async function runStorageDiagnostics(context, { environment = globalThis,
   }
   if (context.serverStatus) await check('server-storage', '酒馆账号存储访问', async () => {
     const result = await context.serverStatus();
-    return { outcome: result.unmatched || ['denied', 'error'].includes(result.enhanced) ? 'warning' : 'pass', code: 'SERVER_READABLE',
+    return { outcome: result.unmatched || ['denied', 'error', 'incompatible'].includes(result.enhanced) ? 'warning' : 'pass', code: 'SERVER_READABLE',
       detail: '目录读取已响应，未上传测试文件；目录可读不代表大图上传、磁盘空间或组件写权限正常。',
       metrics: { originals: size(result.originals), thumbnails: size(result.thumbnails), unmatched: size(result.unmatched),
         maxRecords: size(result.maxRecords), diskFree: null,
-        enhanced: ['installed', 'missing', 'denied', 'error', 'unsupported'].includes(result.enhanced) ? result.enhanced : 'unknown',
+        enhanced: ['installed', 'missing', 'denied', 'error', 'incompatible', 'unsupported'].includes(result.enhanced) ? result.enhanced : 'unknown',
         componentVersion: /^\d+\.\d+\.\d+$/.test(result.componentVersion) ? result.componentVersion : '',
         taskStorage: result.taskStorage === 'server' ? 'server' : 'browser', componentHttpStatus: size(result.componentHttpStatus) } };
   });

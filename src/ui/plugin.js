@@ -4174,7 +4174,11 @@ async function prepareGenerationPlan(snapshot, credential, connection, imageEdit
   const headers = {};
   const advanced = snapshot.novelaiProcessing ? { mode: 'text' } : validateAdvanced(snapshot);
   if (provider === 'novelai') {
-    if (!credential.key.trim()) throw new GenerationError('请先在接口配置填写 NovelAI 秘钥');
+    if (!credential.key.trim()) {
+      const saved = credentialState.novelai;
+      throw new GenerationError(saved.error && saved.message
+        ? `请检查「接口配置 → NovelAI」：${saved.message}` : '请先在接口配置填写 NovelAI 秘钥');
+    }
     let service = resolveNovelAIService(credential.key, credential.endpoint);
     if (service.kind === 'identify') {
       service = { kind: 'resolved', ...await identifySkService(credential.key, { signal: AbortSignal.timeout(12000) }) };

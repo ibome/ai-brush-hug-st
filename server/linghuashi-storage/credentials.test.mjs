@@ -81,6 +81,33 @@ test('browser migration is idempotent, preserves legacy preset references and ne
   assert.equal(await onDevice(browserStorage()).read('novelai', results[0]), 'legacy-fixture-value');
 });
 
+test('Chinese account vault survives restart and keeps credentials isolated', async t => {
+  const { open, profile, serverRequest } = await setup(t);
+  const first = profile('甲用户'), second = profile('乙用户');
+  const { id } = await serverRequest(await open(), first)('credential/write', { provider: 'novelai', key: 'fixture-only' });
+  const restarted = await open();
+  const body = { provider: 'novelai', id };
+  assert.equal((await serverRequest(restarted, first)('credential/read', body)).value, 'fixture-only');
+  await assert.rejects(serverRequest(restarted, second)('credential/read', body), { status: 404 });
+  await assert.rejects(serverRequest(restarted, first, '乙用户')('credential/read', body), { status: 409 });
+});
+
+test('old components cannot downgrade new credentials; a verified unchanged local key is still usable', async () => {
+  const account = '甲用户', storage = browserStorage();
+  const ref = await createCredentialVault({ account, storage }).write('novelai', 'local-fixture');
+  const before = [...storage.data];
+  const serverRequest = createStorageRequest(() => ({}), { account, request: async url => {
+    if (url === '/api/users/me') return Response.json({ handle: account });
+    assert.match(url, /\/(credential|backup)\/status$/);
+    return Response.json({ error: '请先登录酒馆账号' }, { status: 401 });
+  } });
+  const vault = createCredentialVault({ account, storage, database: missingLocal, serverRequest });
+  assert.equal(await vault.write('novelai', 'local-fixture', ref), ref);
+  await assert.rejects(vault.write('novelai', 'new-fixture', ref), { code: 'CREDENTIAL_LEGACY_ACCOUNT' });
+  await assert.rejects(vault.write('novelai', 'new-fixture'), { code: 'CREDENTIAL_LEGACY_ACCOUNT' });
+  assert.deepEqual([...storage.data], before);
+});
+
 test('credential routes require the current account and never return another account or provider key', async (t) => {
   const { dataRoot, profile, open, serverRequest } = await setup(t);
   const service = await open(), alice = profile('alice'), bob = profile('bob');

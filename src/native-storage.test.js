@@ -349,6 +349,66 @@ test('optional plugin detection only falls back on absence; failed image writes 
   assert.equal((await a('list')).rows.length, 2);
 });
 
+test('old account validator cannot block browser chat tasks; upgrade preserves original task ownership', async () => {
+  const account = '画师_甲', f = memory(), native = f.endpoint(account), browserTasks = ledger(), remote = ledger();
+  let upgraded = false, verifications = 0;
+  const request = async (url, options) => {
+    if (url === '/api/users/me') {
+      assert.equal(options.credentials, 'same-origin');
+      assert.equal(options.cache, 'no-store');
+      verifications++;
+      return json({ handle: account });
+    }
+    const action = url.split('/linghuashi-storage/')[1];
+    if (!action) return json(await native.api(url, JSON.parse(options.body)));
+    if (action === 'backup/status') return upgraded ? json({ account, version: '0.22.1', protocol: 2 })
+      : json({ error: '请先登录酒馆账号' }, 401);
+    assert.equal(upgraded, true);
+    return json(await remote(action, JSON.parse(options.body)));
+  };
+  const adapter = () => createStorageRequest(() => ({}), { account, request, browserTasks, locks: native.locks });
+  const a = adapter(), id = crypto.randomUUID();
+  const status = await a('components/status');
+  assert.equal(status.enhanced, 'incompatible');
+  assert.equal(status.taskStorage, 'browser');
+  const chat = { ...plan, storageLocation: 'browser', chatBinding: bound, chatRequestId: crypto.randomUUID() };
+  await a('task/create', { id, plan: chat });
+  await assert.rejects(a('task/create', { id: crypto.randomUUID(), plan: chat }), /已有任务/);
+  assert.equal((await a('task/list')).localTaskCount, 1);
+  assert.equal(verifications, 1);
+  const summary = await a('diagnostics/status');
+  assert.equal(summary.enhanced, 'incompatible');
+  assert.equal(summary.componentHttpStatus, 401);
+  upgraded = true;
+  assert.equal((await a('components/status', { refresh: true })).taskStorage, 'server');
+  assert.equal((await a('task/cancel', { id })).status, 'cancelled');
+  await a('task/create', { id: crypto.randomUUID(), plan });
+  const fresh = await adapter()('task/list');
+  assert.equal(fresh.rows.length, 2);
+  assert.equal(fresh.localTaskCount, 1);
+});
+
+test('real sign-out, different account, unrelated 401s and failed writes never turn into browser tasks', async () => {
+  for (const [account, host, message] of [
+    ['画师', null, '请先登录酒馆账号'], ['画师', '另一个账号', '请先登录酒馆账号'],
+    ['ascii', 'ascii', '请先登录酒馆账号'], ['画师', '画师', '登录已过期'],
+  ]) {
+    let writes = 0;
+    const gateway = createStorageRequest(() => ({}), { account, browserTasks: () => { writes++; },
+      request: async url => url === '/api/users/me' && host ? json({ handle: host }) : json({ error: message }, 401) });
+    await assert.rejects(gateway('task/create', { id: crypto.randomUUID(), plan }));
+    assert.equal(writes, 0);
+  }
+  const account = '画师', browserTasks = ledger();
+  const gateway = createStorageRequest(() => ({}), { account, browserTasks, request: async url => {
+    if (url.endsWith('/backup/status')) return json({ account, version: '0.22.1', protocol: 2 });
+    if (url.endsWith('/task/list')) return json({ rows: [] });
+    return json({ error: '请先登录酒馆账号' }, 401);
+  } });
+  await assert.rejects(gateway('task/create', { id: crypto.randomUUID(), plan }), { status: 401 });
+  assert.equal((await browserTasks('task/list')).rows.length, 0);
+});
+
 test('TauriTavern saves and reloads images, references and tasks without probing Node plugin routes', async () => {
   const f = memory(), native = f.endpoint('default-user'), browserTasks = ledger(), calls = [];
   const request = async (url, options = {}) => {

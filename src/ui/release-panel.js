@@ -35,6 +35,8 @@ export class ReleasePanel {
         ${isInstalled() ? button('download', this.busy ? '正在更新…' : '立即更新', 'install', disabled, true) : ''}</div></div>` : ''}
       <dl class="backup-version"><div><dt>前端版本</dt><dd>v${esc(RELEASE.version)}${this.updated ? ` · 已下载 v${esc(this.updated.version)}` : ''}</dd></div><div><dt>服务器组件</dt><dd>${esc(this.backend
         ? this.backend.enhanced === 'unsupported' ? '内置本机存储 · 不支持服务端增强组件'
+          : this.backend.enhanced === 'incompatible' ? '账号不兼容 · 请更新服务器组件至 0.22.1 或以上'
+          : this.backend.enhanced === 'denied' ? '当前账号未获增强组件授权'
           : this.backend.version === 'native' ? '内置账号存储 · 增强组件未安装'
           : `${this.backend.version} · ${this.backend.protocol === RELEASE.storageProtocol ? '协议兼容' : '需同步更新'}` : '尚未检查')}</dd></div></dl>
       <div class="backup-actions">${this.updated ? button('rotate-cw', '刷新酒馆以生效', 'reload', disabled, true) : ''}

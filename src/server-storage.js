@@ -2,6 +2,8 @@ const BASE = '/api/plugins/linghuashi-storage';
 import { TASK_ACTIONS } from '../server/linghuashi-storage/task-ledger.mjs';
 import { REFERENCE_ACTIONS } from '../server/linghuashi-storage/reference-actions.mjs';
 import { BACKUP_ACTIONS } from '../server/linghuashi-storage/backup-records.mjs';
+import { validAccountHandle } from '../server/linghuashi-storage/account-handle.mjs';
+import { resolveHostAccount } from './host-compat.js';
 const CREDENTIAL_ACTIONS = new Set(['credential/status', 'credential/read', 'credential/write']);
 import { createNativeStorage } from './native-storage.js';
 import { createBrowserTaskRequest } from './task-persistence.js';
@@ -59,17 +61,37 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     tasks ||= browserTasks || createBrowserTaskRequest(`linghuashi-tasks-v1:st:${encodeURIComponent(account)}`);
     return tasks(action, body);
   };
+  const legacyRejection = error => error.status === 401 && error.message === '请先登录酒馆账号'
+    && validAccountHandle(account) && /[^\x00-\x7f]/.test(account);
+  const componentState = status => !enhancedSupported ? 'unsupported' : status?.legacyAccount ? 'incompatible'
+    : status?.restricted ? 'denied' : status?.unavailable ? 'error' : status ? 'installed' : 'missing';
   async function component(force = false) {
     if (!enhancedSupported) return null;
     if (force) discovery = null;
     if (!discovery) {
-      discovery = enhanced('backup/status', {}, { missing: true }).then((status) => {
+      const probe = enhanced('backup/status', {}, { missing: true }).then((status) => {
         if (status && (!Number.isInteger(status.protocol) || typeof status.version !== 'string')) throw new Error('服务器增强组件状态格式无效');
+        if (status?.account !== undefined && status.account !== account) {
+          throw Object.assign(new Error('酒馆账号已切换，请刷新页面后重试'), { status: 409 });
+        }
         return status;
+      }).catch(async (error) => {
+        if (error.status === 403) return { restricted: true, status: 403, error: error.message };
+        // 0.22.0 used the image ID validator for handles. Never infer a valid
+        // session from a 401 alone or route an attempted write to another store.
+        if (!legacyRejection(error)) throw error;
+        const current = await resolveHostAccount({ request: (url, options) => request(url, {
+          ...options, cache: 'no-store', redirect: 'error', signal: requestSignal(8000),
+        }) });
+        assertActive();
+        if (current !== account) throw Object.assign(new Error('酒馆账号已切换，请刷新页面后重试'), { status: 409 });
+        return { restricted: true, legacyAccount: true, status: 401,
+          error: '酒馆已登录，但旧版增强组件不支持此账号。任务暂存当前浏览器，请管理员更新服务器组件至 0.22.1 或以上并重启酒馆。' };
       }).catch((error) => {
-        if (error.status === 403) return { restricted: true, error: error.message };
-        discovery = null; throw error;
+        if (discovery === probe) discovery = null;
+        throw error;
       });
+      discovery = probe;
     }
     return discovery;
   }
@@ -98,7 +120,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     if (action === 'components/status') {
       try {
         const status = await component(body.refresh === true);
-        return { native: true, enhanced: !enhancedSupported ? 'unsupported' : status?.restricted ? 'denied' : status ? 'installed' : 'missing', version: status?.version || '',
+        return { native: true, enhanced: componentState(status), version: status?.version || '',
           ...(status?.restricted ? { error: status.error } : {}),
           protocol: status?.protocol || 0, taskStorage: status && !status.restricted ? 'server' : 'browser' };
       } catch (error) {
@@ -108,7 +130,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     if (action === 'diagnostics/status') {
       const summary = await native(action);
       const status = await component(true).catch((error) => ({ unavailable: true, status: error.status || 0 }));
-      return { ...summary, enhanced: !enhancedSupported ? 'unsupported' : status?.restricted ? 'denied' : status?.unavailable ? 'error' : status ? 'installed' : 'missing',
+      return { ...summary, enhanced: componentState(status),
         componentVersion: typeof status?.version === 'string' ? status.version : '', componentProtocol: status?.protocol || 0,
         componentHttpStatus: status?.status || 0, taskStorage: status && !status.restricted && !status.unavailable ? 'server' : 'browser' };
     }
@@ -118,8 +140,15 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
         if (isStatus) return { available: false };
         throw Object.assign(new Error('当前客户端不支持酒馆账号秘钥库'), { status: 503 });
       }
-      const result = await enhanced(action, { ...body, expectedAccount: account }, { missing: isStatus, credential: true });
-      return result ?? { available: false };
+      try {
+        const result = await enhanced(action, { ...body, expectedAccount: account }, { missing: isStatus, credential: true });
+        return result ?? { available: false };
+      } catch (error) {
+        if (isStatus && legacyRejection(error) && (await component())?.legacyAccount) {
+          error.code = 'CREDENTIAL_LEGACY_ACCOUNT';
+        }
+        throw error;
+      }
     }
     const detected = await component(), available = detected?.restricted ? null : detected;
     if (TASK_ACTIONS.includes(action)) {
@@ -145,7 +174,7 @@ export function createStorageRequest(getHeaders, { account = 'default-user', req
     }
     if (action === 'list') return images(available, body);
     if (action === 'backup/status') return { ...(available || await native(action)), native: true,
-      enhanced: !enhancedSupported ? 'unsupported' : available ? 'installed' : 'missing' };
+      enhanced: componentState(detected) };
     if (action === 'add') {
       if (available) {
         await images(available);

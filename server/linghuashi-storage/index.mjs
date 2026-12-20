@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createTaskLedger, TASK_ACTIONS } from './task-ledger.mjs';
 import { createReferenceAssets, REFERENCE_ACTIONS } from './reference-assets.mjs';
-import { currentDrawing, insertVersion, selectVersion, removeVersions, normalizeVersion, protectedVersionGroups, versionGroupId } from './image-versions.mjs';
+import { currentDrawing, insertVersion, selectVersion, removeVersions, normalizeVersion, protectedVersionGroups, versionGroupId, validImageId as validId } from './image-versions.mjs';
+import { validAccountHandle } from './account-handle.mjs';
 import { BACKUP_ACTIONS, STORAGE_VERSION, STORAGE_PROTOCOL, normalizeBackupChats } from './backup-records.mjs';
 import { storedAssistantPlan } from './assistant-plan.mjs';
 import { CREDENTIAL_ACTIONS, createAccountCredentialVault, loadOrCreateCredentialMasterKey } from './credentials.mjs';
@@ -12,8 +13,6 @@ import { CREDENTIAL_ACTIONS, createAccountCredentialVault, loadOrCreateCredentia
 export const info = { id: 'linghuashi-storage', name: 'Linghuashi Image Storage', description: 'Account isolated image, parameter and chat storage.' };
 const MAX_IMAGE = 20 * 1024 * 1024;
 const MAX_ROWS = 10000;
-const validId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value)
-  && !['__proto__', 'constructor', 'prototype', 'toString'].includes(value);
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -101,8 +100,10 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
   }
   async function account(user) {
     const handle = user?.profile?.handle;
-    if (!validId(handle) || !user?.directories?.root || !user?.directories?.userImages) throw fail('请先登录酒馆账号', 401);
+    if (!handle) throw fail('酒馆登录已失效，请重新登录并刷新页面', 401);
+    if (!validAccountHandle(handle)) throw fail('服务器增强组件不支持此账号标识，请联系酒馆管理员', 400);
     if (allowedAccounts && !allowedAccounts.includes(handle)) throw fail('当前账号尚未安装服务器存图组件', 403);
+    if (!user?.directories?.root || !user.directories.userImages) throw fail('酒馆未提供账号存储目录，请联系管理员检查服务器组件', 503);
     const root = path.resolve(user.directories.root);
     let entry = accounts.get(handle);
     if (entry) {
@@ -433,7 +434,7 @@ export async function init(router) {
   let allowedAccounts = null;
   try { allowedAccounts = JSON.parse(await fs.readFile(path.join(directory, 'allowed-accounts.json'), 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (allowedAccounts !== null && (!Array.isArray(allowedAccounts) || !allowedAccounts.every(validId))) throw new Error('Invalid storage account configuration');
+  if (allowedAccounts !== null && (!Array.isArray(allowedAccounts) || !allowedAccounts.every(validAccountHandle))) throw new Error('Invalid storage account configuration');
   let credentialMasterKey = null;
   if (typeof globalThis.DATA_ROOT === 'string') {
     try { credentialMasterKey = await loadOrCreateCredentialMasterKey(path.resolve(globalThis.DATA_ROOT)); }
@@ -460,7 +461,7 @@ export async function init(router) {
   });
   if (globalThis.DATA_ROOT) {
     const dataRoot = path.resolve(globalThis.DATA_ROOT);
-    const handles = allowedAccounts || (await fs.readdir(dataRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory() && validId(entry.name)).map((entry) => entry.name);
+    const handles = allowedAccounts || (await fs.readdir(dataRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory() && validAccountHandle(entry.name)).map((entry) => entry.name);
     for (const handle of handles) {
       const root = path.join(dataRoot, handle);
       try {

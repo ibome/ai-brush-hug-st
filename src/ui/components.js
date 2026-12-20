@@ -16,7 +16,7 @@ export class ComponentsPanel {
     const unsupported = local || state?.enhanced === 'unsupported';
     const label = this.busy ? '正在检测…' : !isInstalled() ? '设计预览'
       : !state ? '待检测' : installed ? `已安装 · ${state.version}` : ({
-        missing: '未安装 · 可选', denied: '当前账号未授权', error: '检测失败', unsupported: '当前客户端不支持',
+        missing: '未安装 · 可选', denied: '当前账号未授权', incompatible: '请更新组件', error: '检测失败', unsupported: '当前客户端不支持',
       })[state.enhanced] || '待检测';
     return `<div class="page-heading"><div><h1>扩展组件</h1><p>按需添加增强能力</p></div>
       <button type="button" class="ui-button secondary" data-component-action="refresh" ${this.busy || !isInstalled() ? 'disabled' : ''}>${icon('refresh-cw')}<span>检测组件</span></button></div>
@@ -34,7 +34,7 @@ export class ComponentsPanel {
             ? 'TauriTavern 不运行 Node 服务端组件。图片可使用内置存储，任务在当前设备恢复。'
             : installed
             ? state.protocol === RELEASE.storageProtocol ? '已有服务器图片继续保留。启用账号秘钥库需组件 0.22.0 或以上；保存接口时可查看实际保存位置。' : '组件协议较旧，请下载配套组件更新。'
-            : '未安装时，任务记录保留在当前浏览器；图片与参数仍保存到酒馆账号。'}</p>
+            : '增强组件不可用时，任务记录保留在当前浏览器；图片仍按所选位置保存。'}</p>
           ${state?.error ? `<p class="component-error" role="alert">${esc(state.error)}</p>` : ''}
           ${unsupported ? '' : `<div class="component-actions"><a class="ui-button secondary" href="${storageComponentURL}" download rel="noopener noreferrer">${icon('download')}<span>${installed ? '下载组件更新包' : '下载组件'}</span></a>
             <button type="button" class="ui-button secondary" data-component-action="steps" aria-expanded="${this.steps}">${icon('folder-open')}<span>安装步骤</span></button>

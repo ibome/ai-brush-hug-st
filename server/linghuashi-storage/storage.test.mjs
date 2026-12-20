@@ -69,6 +69,30 @@ test('deployment account allowlist rejects unrelated accounts', async (t) => {
   await assert.rejects(service.dispatch(await user('account-b'), 'list'), { status: 403 });
 });
 
+test('Chinese account handles work for storage, allowlists and chat recovery without changing image IDs', async (t) => {
+  const names = ['画师甲_1', '画师乙-2'];
+  const { service, user } = await fixture(t, { allowedAccounts: names });
+  const a = await user(names[0]), b = await user(names[1]);
+  assert.equal((await service.dispatch(a, 'backup/status')).account, names[0]);
+  await service.dispatch(a, 'add', add(row('sample', { chatBinding: bound })));
+  const fresh = createStorageService();
+  assert.deepEqual((await fresh.dispatch(a, 'chat/get', { id: bound.id })).savedIds, ['sample']);
+  assert.equal(await service.dispatch(b, 'chat/get', { id: bound.id }), null);
+  await assert.rejects(service.image(b, 'sample'), { status: 404 });
+  await assert.rejects(service.dispatch(a, 'add', add(row('中文图片编号'))), { status: 400 });
+  await assert.rejects(service.dispatch(await user('其他账号'), 'backup/status'), { status: 403 });
+});
+
+test('missing login, malformed handle and unavailable storage directory have distinct errors', async (t) => {
+  const { service, user } = await fixture(t);
+  const { directories } = await user('fixture');
+  await assert.rejects(service.dispatch({}, 'backup/status'), { status: 401 });
+  await assert.rejects(service.dispatch({ profile: { handle: '画师' } }, 'backup/status'), { status: 503 });
+  for (const handle of ['..', '../画师', '甲\\乙', '甲/乙', '甲\0乙', '甲\n', 'a'.repeat(81), '__proto__', 'constructor']) {
+    await assert.rejects(service.dispatch({ profile: { handle }, directories }, 'backup/status'), { status: 400 });
+  }
+});
+
 test('concurrent writes preserve both records and only one chat reservation wins', async (t) => {
   const { user, service } = await fixture(t);
   const account = await user('account-a');

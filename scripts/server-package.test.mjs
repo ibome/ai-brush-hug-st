@@ -29,8 +29,8 @@ test('the server package starts from an extracted archive without repository dep
   const service = installed.createStorageService();
   const accountRoot = path.join(directory, 'account');
   await fs.mkdir(accountRoot);
-  const user = { profile: { handle: 'fixture' }, directories: { root: accountRoot, userImages: path.join(accountRoot, 'user/images') } };
-  assert.equal((await service.dispatch(user, 'backup/status')).version, '0.22.0');
+  const user = { profile: { handle: '测试账号' }, directories: { root: accountRoot, userImages: path.join(accountRoot, 'user/images') } };
+  assert.equal((await service.dispatch(user, 'backup/status')).version, '0.22.1');
   await service.drain();
 });
 
@@ -40,14 +40,16 @@ test('the installer preserves account restrictions and backs up every replaced d
   await fs.mkdir(target, { recursive: true });
   await fs.writeFile(path.join(directory, 'config.yaml'), 'enableServerPlugins: true\n');
   await fs.writeFile(path.join(directory, 'src/server-plugins.js'), '');
-  await fs.writeFile(path.join(target, 'allowed-accounts.json'), '["fixture"]\n');
+  await fs.writeFile(path.join(target, 'allowed-accounts.json'), '["测试账号"]\n');
   await fs.writeFile(path.join(target, 'assistant-plan.mjs'), 'previous assistant dependency\n');
   await execute(process.execPath, [fileURLToPath(new URL('./install-server.mjs', import.meta.url)), '--st-root', directory]);
-  assert.equal(await fs.readFile(path.join(target, 'allowed-accounts.json'), 'utf8'), '["fixture"]\n');
+  assert.equal(await fs.readFile(path.join(target, 'allowed-accounts.json'), 'utf8'), '["测试账号"]\n');
   const backups = await fs.readdir(path.join(directory, 'backups/linghuashi'));
   assert.equal(backups.length, 1);
   assert.equal(await fs.readFile(path.join(directory, 'backups/linghuashi', backups[0], 'assistant-plan.mjs'), 'utf8'),
     'previous assistant dependency\n');
   const installed = await import(pathToFileURL(path.join(target, 'index.mjs')));
   assert.equal(typeof installed.createStorageService, 'function');
+  await installed.init({ post() {}, get() {} });
+  await installed.exit();
 });

@@ -67,3 +67,14 @@ test('runner isolates blocked storage and reports no provider bodies, identifier
   const a = formatDebugReport({ storage: report }), b = formatDebugReport({ storage: report });
   assert.equal(a, b);
 });
+
+test('legacy component compatibility explains local queue without disclosing the account', async () => {
+  const report = await runStorageDiagnostics({ storageLocation: 'browser', serverStatus: async () => ({
+    enhanced: 'incompatible', account: '私有账号', componentHttpStatus: 401, taskStorage: 'browser',
+  }) }, { environment: { crypto, navigator: {}, document: { visibilityState: 'hidden' } } });
+  const row = report.checks.find(item => item.id === 'server-storage');
+  assert.equal(row.outcome, 'warning');
+  assert.equal(row.metrics.enhanced, 'incompatible');
+  assert.match(report.conclusions.join(' '), /旧版增强组件/);
+  assert.doesNotMatch(JSON.stringify(report), /私有账号/);
+});
