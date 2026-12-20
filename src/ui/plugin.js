@@ -2,7 +2,7 @@ import { randomUUID } from '../crypto-compat.js';
 import { postWindowMessage } from '../host-compat.js';
 import { escapeHtml, downloadJson } from '../config.js';
 import { assistantHostRequest, credentialRequest, currentAccount, currentChat, extensionChatRequest, isInstalled, persistUIState, readUIState, storageKey, storageRequest,
-  readAssistantArchive, persistAssistantArchive, registerUIStateFlush, getUIStateSync, subscribeUIStateSync } from '../runtime.js';
+  readAssistantArchive, persistAssistantArchive, registerUIStateFlush, getUIStateSync, subscribeUIStateSync, waitForUIStateReceipt } from '../runtime.js';
 import { createCoalescedSave } from '../coalesced-save.js';
 import { readBrowserCache, writeBrowserCache } from '../browser-cache.js';
 import { credentialError, credentialFailure, credentialSavedMessage } from '../credential-errors.js';
@@ -94,11 +94,12 @@ import { confirmDiscardChanges, confirmProfileDeletion } from './discard-changes
 import { requestAssistantText } from '../prompt-assistant.js';
 import '../styles/characters.css';
 import '../styles/profile-ai.css';
-import { CONNECTION_PROVIDERS, normalizeConnection, normalizeConnections, preparePresetConnection,
+import { AUTO_BIND, CONNECTION_PROVIDERS, normalizeConnection, normalizeConnections, preparePresetConnection,
+  currentPreset, editConnectionLibrary, presetIdKey, presetListKey, verifyConnectionKey, resolvePresetConnection,
   saveConnectionProfile, deleteConnectionProfile, setCurrentConnection } from '../connections.js';
 import { emptyArtist, normalizeArtistLibrary, saveArtist, importArtistLibrary, applyArtist } from '../artist-library.js';
 import { renderArtists, renderArtistDirectory, renderArtistQuickPick } from './artists.js';
-import { renderNamedConnections, renderPresetBinding } from './named-connections.js';
+import { bindingHint, presetSavedMessage, renderNamedConnections, renderPresetBinding } from './named-connections.js';
 import '../styles/artists.css';
 import { normalizeTagLibrary, allTagTemplates } from '../tag-library.js';
 import { TagLibraryPanel, attachPromptTagButtons } from './tags.js';
@@ -350,7 +351,7 @@ const processingPanel = new NovelAIProcessingPanel({
   submit: enqueueProcessing,
 });
 const credentialState = Object.fromEntries(CONNECTION_PROVIDERS.map((provider) => [provider, {
-  dirty: false, revision: 0, timer: null, writing: Promise.resolve(), message: '', error: false,
+  dirty: false, revision: 0, timer: null, writing: Promise.resolve(), message: '', error: false, stage: '',
 }]));
 let presetBusy = false;
 const artistUI = { search: '', category: '', favoriteOnly: false, mode: 'replace', quality: false, negative: false,
@@ -1234,7 +1235,7 @@ function setupReadiness() {
     verification: firstSuccess.result(verificationContext(), state.experience.goal === 'chat'),
     image: imageReadiness({ provider, endpoint: provider === 'openai' ? state.openaiEndpoint : current.endpoint,
       hasKey: Boolean(current.key.trim()), auth: current.auth, enabled: state.enabled, model: params.model || '',
-      credentialError: cs.error ? cs.message : cs.dirty ? '秘钥正在保存，请稍候' : '',
+      credentialError: cs.error || cs.stage === 'pending' ? cs.message : '', credentialStage: cs.stage,
       route: resolvedService ? 'resolved' : route?.kind, workflowReady: Boolean(state.comfyui?.graph && state.comfyui?.mapping?.positive),
       probe: connectionStatus, generated: verifiedImages.has(currentImageReceipt()) || provider === 'openai' && openAIGenerationVerified() }),
     assistant: assistantReadiness({ ...state.assistant, hasKey: Boolean(assistantUI.key.trim()),
@@ -1242,7 +1243,7 @@ function setupReadiness() {
       tavernCurrent: assistantUI.tavernCurrent, installed: isInstalled(), enabled: state.enabled,
       modelSource: assistantUI.models.length ? assistantUI.modelSource : '', models: assistantUI.models, modelsError: assistantUI.modelsError,
       busy: assistantUI.busy, succeeded: verifiedAssistant.has(assistantReadyIdentity()),
-      credentialError: assistantUI.keyError ? assistantUI.keyStatus : '' }),
+      credentialError: assistantUI.keyError ? assistantUI.keyStatus : '', credentialStage: assistantUI.keyStage }),
     storage: storageReadiness({ location: state.cacheLocation, installed: isInstalled(), loading: drawingUI.loading,
       error: drawingUI.error, written: firstSuccess.storageWritten(storageVerificationContext()) }),
   };
@@ -1422,6 +1423,9 @@ function syncConnection(provider) {
 export async function restoreCredentials() {
   await Promise.all(CONNECTION_PROVIDERS.map(async (provider) => {
     const saved = state.connections[provider];
+    const current = credentialState[provider], revision = ++current.revision;
+    clearTimeout(current.timer);
+    current.dirty = false;
     Object.assign(credentials[provider], { endpoint: saved.endpoint, auth: saved.auth || 'none' });
     if (provider === 'openai') {
       state.openaiEndpoint = saved.endpoint;
@@ -1429,19 +1433,24 @@ export async function restoreCredentials() {
       state.openaiTimeout = saved.timeout;
     } else if (provider === 'comfyui') state.comfyTimeout = saved.timeout;
     try {
-      credentials[provider].key = await credentialRequest('read', provider, { ref: saved.keyRef });
-      credentialState[provider].message = saved.keyRef ? credentialSavedMessage(saved.keyRef) : '';
-      credentialState[provider].error = false;
+      const key = await credentialRequest('read', provider, { ref: saved.keyRef, fresh: true });
+      if (current.revision !== revision) return;
+      credentials[provider].key = key;
+      Object.assign(current, { message: saved.keyRef ? credentialSavedMessage(saved.keyRef) : '', error: false, stage: '' });
     } catch (error) {
-      credentialState[provider].message = credentialFailure(error, 'read').message;
-      credentialState[provider].error = true;
+      if (current.revision !== revision) return;
+      credentials[provider].key = '';
+      Object.assign(current, { message: credentialFailure(error, 'read').message, error: true, stage: 'read' });
     }
   }));
   try {
     assistantUI.key = await credentialRequest('read', 'assistant', { ref: state.assistant.keyRef });
     assistantUI.keyStatus = state.assistant.keyRef ? credentialSavedMessage(state.assistant.keyRef) : '';
     assistantUI.keyError = false;
-  } catch (error) { assistantUI.keyStatus = credentialFailure(error, 'read').message; assistantUI.keyError = true; }
+  } catch (error) {
+    assistantUI.key = ''; assistantUI.keyStatus = credentialFailure(error, 'read').message;
+    assistantUI.keyError = true; assistantUI.keyStage = 'read';
+  }
   await localToolsPanel.restore();
   await syncAssistantConnection();
 }
@@ -1551,9 +1560,9 @@ function syncAssistantConnection(origin) {
     const revision = apiEditRevision;
     const pairs = {
       openai: { endpoint: state.openaiEndpoint, key: credentials.openai.key,
-        keyRef: state.connections.openai.keyRef, dirty: credentialState.openai.dirty },
+        keyRef: state.connections.openai.keyRef, dirty: credentialState.openai.dirty || credentialState.openai.error },
       assistant: { endpoint: state.assistant.endpoint, key: assistantUI.key,
-        keyRef: state.assistant.keyRef, dirty: assistantUI.keyDirty },
+        keyRef: state.assistant.keyRef, dirty: assistantUI.keyDirty || assistantUI.keyError },
     };
     const plan = assistantConnectionSync({ ...pairs, link: state.assistant.apiLink, origin });
     if (!plan) return;
@@ -1574,7 +1583,7 @@ function syncAssistantConnection(origin) {
       credentials.openai.key = plan.key.trim();
       state.connections.openai.keyRef = ref;
       credentialState.openai.message = ref ? `${credentialSavedMessage(ref)} · 已同步独立 API` : '当前秘钥已清空';
-      credentialState.openai.error = false;
+      credentialState.openai.error = false; credentialState.openai.stage = '';
       if (state.provider === 'openai') resetConnection();
     }
     state.assistant.apiLink = { endpoint: plan.endpoint, openaiRef: state.connections.openai.keyRef,
@@ -1603,6 +1612,7 @@ function saveAssistantKey() {
       const failure = credentialFailure(error);
       if (revision === assistantUI.keyRevision) {
         assistantUI.keyStatus = failure.message; assistantUI.keyError = true;
+        assistantUI.keyStage = failure.code === 'CREDENTIAL_VERIFY' ? 'verify' : 'write';
         refreshAssistantStatus();
       }
       throw credentialError(failure.code);
@@ -2023,6 +2033,11 @@ function updateCredentialStatus() {
     updateOpenAIDirty();
     updateComfyDirty();
     updateSDWebUIDirty();
+    const note = host.querySelector('[data-binding-note]');
+    if (note) {
+      const html = bindingHint(state);
+      if (note.innerHTML !== html) note.innerHTML = html;
+    }
   }
   refreshSetupSummary();
   if (state.page === 'connection' && runtimeState === 'ready') {
@@ -2034,7 +2049,7 @@ function updateCredentialStatus() {
   }
 }
 
-function saveConnection(provider) {
+function saveConnection(provider, { verify = false } = {}) {
   const current = credentialState[provider];
   clearTimeout(current.timer);
   const operation = current.writing.then(async () => {
@@ -2042,28 +2057,45 @@ function saveConnection(provider) {
     const key = credentials[provider].key;
     const previousRef = state.connections[provider].keyRef;
     const migrating = !current.dirty && previousRef.startsWith('browser:') && Boolean(key);
-    if (!current.dirty && !migrating) { persist(); return; }
+    if (!current.dirty && !migrating && !verify) { persist(); return; }
     const revision = current.revision;
-    current.message = '正在保存秘钥…';
-    current.error = false;
+    const writing = current.dirty || migrating;
+    current.message = writing ? '正在保存秘钥…' : '正在回读秘钥…';
+    current.error = false; current.stage = 'pending';
     updateCredentialStatus();
-    let ref;
-    try { ref = await credentialRequest('write', provider, { key, ref: state.connections[provider].keyRef }); }
+    let ref = previousRef, restored = '', stage = 'write';
+    try {
+      if (writing) ref = await credentialRequest('write', provider, { key, ref: previousRef });
+      // All new records are verified inside the vault. An unchanged reference
+      // still needs an uncached read, including a retry after a failed restore.
+      if (verify && (!ref || ref === previousRef)) {
+        stage = 'read';
+        restored = await verifyConnectionKey(provider, { ...state.connections[provider], keyRef: ref }, credentialRequest, key);
+      }
+    }
     catch (error) {
-      const failure = credentialFailure(error);
+      const failure = credentialFailure(error, stage);
       if (current.revision === revision) {
         current.message = failure.message; current.error = true;
+        current.stage = failure.code === 'CREDENTIAL_VERIFY' ? 'verify' : failure.code === 'CREDENTIAL_REQUIRED' ? 'missing' : stage;
         updateCredentialStatus();
       }
       throw credentialError(failure.code);
     }
-    if (current.revision !== revision || state.connections[provider].keyRef !== previousRef) return;
+    if (current.revision !== revision || state.connections[provider].keyRef !== previousRef) {
+      if (verify) throw new Error('接口已变化，请重新保存预设');
+      return;
+    }
+    if (!key && restored) {
+      credentials[provider].key = restored;
+      if (state.provider === provider) host?.querySelectorAll('[data-transient="key"]').forEach((input) => { input.value = restored; });
+    }
     state.connections[provider].keyRef = ref;
     persistMigratedCredential(provider, previousRef, ref);
-    current.dirty = false;
-    current.message = credentialSavedMessage(ref);
-    persist();
+    current.dirty = false; current.stage = '';
+    current.message = ref || writing ? credentialSavedMessage(ref) : '';
     updateCredentialStatus();
+    if (writing) persist();
   });
   current.writing = operation.catch(() => {});
   return operation.then(() => provider === 'openai' ? syncAssistantConnection('openai') : undefined);
@@ -2074,7 +2106,7 @@ function persistMigratedCredential(provider, previousRef, nextRef) {
   const promote = (value) => { if (value?.keyRef === previousRef) value.keyRef = nextRef; };
   promote(state.connections[provider]);
   for (const row of state.connectionProfiles[provider] || []) promote(row.connection);
-  const presets = { novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider];
+  const presets = presetListKey(provider);
   for (const row of state[presets] || []) promote(row.connection);
   if (provider === 'assistant') {
     promote(state.assistant);
@@ -2100,26 +2132,86 @@ async function presetOperation(operation) {
   finally { presetBusy = false; host.inert = false; }
 }
 
-async function saveCurrentPreset(provider, name) {
+async function commitLibraryEdit(provider, edit) {
+  let sent = false;
+  try {
+    return await editConnectionLibrary(state, provider, edit, async () => {
+      persist();
+      sent = true;
+      if (isInstalled()) await waitForUIStateReceipt();
+      else if (!configCacheAvailable) throw new Error('本设备未能保存配置，请检查存储空间后重试');
+    });
+  } catch (error) {
+    // The host rejected the change or timed out after the local cache was written.
+    if (sent) { try { persist(); } catch { configSaveState = 'error'; refreshSaveStatus(); } }
+    throw error;
+  }
+}
+
+async function saveCurrentPreset(provider, name, binding = state.presetBindings[provider]) {
   return presetOperation(async () => {
-    await saveConnection(provider);
+    if (binding === AUTO_BIND || binding === 'legacy') {
+      await saveConnection(provider, { verify: true });
+    } else if (binding) {
+      const target = resolvePresetConnection(state, provider, { connectionProfileId: binding });
+      await verifyConnectionKey(provider, target, credentialRequest);
+    }
     const save = { novelai: saveNovelAIPreset, openai: saveOpenAIPreset, comfyui: saveComfyPreset, sdwebui: saveSDWebUIPreset }[provider];
-    const preset = save(state, name);
-    persist();
+    await commitLibraryEdit(provider, () => {
+      state.presetBindings[provider] = binding;
+      return save(state, name);
+    });
+    return presetSavedMessage(state, provider);
+  });
+}
+
+async function updateCurrentPreset(provider, binding) {
+  try {
+    const message = await saveCurrentPreset(provider, undefined, binding);
+    // Only refresh the two selectors; keep the mobile keyboard and live inputs intact.
+    const panel = host.querySelector('.named-connections');
+    if (panel) panel.outerHTML = renderNamedConnections(state, state.page === 'connection');
+    const field = host.querySelector('.preset-binding');
+    if (field) {
+      host.querySelector('[data-binding-note]')?.remove();
+      field.outerHTML = renderPresetBinding(state, currentPreset(state, provider));
+    }
     updateCredentialStatus();
-    return preset;
+    paintIcons(host.querySelector('.named-connections') || host);
+    toast(message);
+  } catch (error) { toast(error.message, 'error'); }
+}
+
+function bindPresetDialog(dialog, provider, deleting, selected, selector) {
+  dialog.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (presetBusy) return;
+    const name = new FormData(event.target).get('name');
+    event.target.inert = true;
+    try {
+      const message = deleting ? await presetOperation(() => commitLibraryEdit(provider, () => {
+        const list = presetListKey(provider);
+        state[list] = state[list].filter((item) => item.id !== selected.id);
+        state[presetIdKey(provider)] = 'default';
+        state.presetBindings[provider] = AUTO_BIND;
+        return '预设已删除，当前参数已保留';
+      })) : await saveCurrentPreset(provider, name);
+      dialog.close(); render();
+      host.querySelector(selector)?.focus({ preventScroll: true });
+      toast(message);
+    } catch (error) {
+      dialog.querySelector('.nai-dialog-error').textContent = error.name === 'QuotaExceededError' ? '浏览器配置空间不足，请先删除一些预设' : error.message;
+    } finally { event.target.inert = false; }
   });
 }
 
 async function loadCurrentPreset(provider, id) {
   return presetOperation(async () => {
     await saveConnection(provider);
-    const list = state[{ novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider]];
+    const list = state[presetListKey(provider)];
     const preset = list.find((item) => item.id === id);
-    const currentKey = credentials[provider].key;
-    const currentRef = state.connections[provider].keyRef;
     const { connection, key, warning } = await preparePresetConnection(state, provider, preset,
-      (ref) => currentKey && ref === currentRef ? currentKey : credentialRequest('read', provider, { ref }));
+      (ref) => credentialRequest('read', provider, { ref, fresh: true }));
     const load = { novelai: loadNovelAIPreset, openai: loadOpenAIPreset, comfyui: loadComfyPreset, sdwebui: loadSDWebUIPreset }[provider];
     load(state, id, { keepConnection: Boolean(warning) });
     keyVisible = false;
@@ -2128,8 +2220,11 @@ async function loadCurrentPreset(provider, id) {
         key, endpoint: state.connections[provider].endpoint, auth: state.connections[provider].auth || 'none',
       });
       credentialState[provider].message = key ? credentialSavedMessage(connection.keyRef) : '';
-      credentialState[provider].error = false;
+      Object.assign(credentialState[provider], { error: false, stage: '', dirty: false });
+      credentialState[provider].revision++;
       resetConnection();
+    } else if (warning && resolvePresetConnection(state, provider, preset)?.keyRef === state.connections[provider].keyRef) {
+      Object.assign(credentialState[provider], { error: true, stage: 'read', message: warning.message });
     }
     persist();
     let syncFailed = false;
@@ -2316,7 +2411,7 @@ function renderConnection() {
     <section class="settings-content">
       <details class="config-glossary"><summary>接口、参数预设和助手方案分别保存什么？</summary><dl>
         <dt>接口配置</dt><dd>服务地址与认证信息，可命名保存多个接口。</dd>
-        <dt>参数预设</dt><dd>生图模型、尺寸、提示词等出图参数，可选择关联接口。</dd>
+        <dt>参数预设</dt><dd>保存模型、尺寸和提示词。新预设默认关联当前接口，秘钥单独保存，预设只记录引用。</dd>
         <dt>助手方案</dt><dd>文字接口、任务规则、上下文与配图习惯。</dd>
         <dt>酒馆预设</dt><dd>酒馆聊天使用的提示词条目，按选定来源加入文字请求。</dd>
       </dl></details>
@@ -2447,26 +2542,7 @@ function openOpenAIPresetDialog(deleting = false) {
   const dialog = overlay.querySelector('dialog');
   dialog.querySelectorAll('[data-action="close-openai-dialog"]').forEach((node) => node.addEventListener('click', () => dialog.close()));
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  dialog.querySelector('form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (presetBusy) return;
-    const name = new FormData(event.target).get('name');
-    const previous = JSON.stringify({ presets: state.openaiPresets, id: state.openaiPresetId });
-    event.target.inert = true;
-    try {
-      if (deleting) {
-        state.openaiPresets = state.openaiPresets.filter((preset) => preset.id !== selected.id);
-        state.openaiPresetId = 'default';
-      } else await saveCurrentPreset('openai', name);
-      persist(); dialog.close(); render();
-      host.querySelector('[data-openai-preset]')?.focus({ preventScroll: true });
-      toast(deleting ? '预设已删除，当前参数已保留' : '新预设已保存');
-    } catch (error) {
-      const snapshot = JSON.parse(previous);
-      state.openaiPresets = snapshot.presets; state.openaiPresetId = snapshot.id;
-      dialog.querySelector('.nai-dialog-error').textContent = error.message;
-    } finally { event.target.inert = false; }
-  });
+  bindPresetDialog(dialog, 'openai', deleting, selected, '[data-openai-preset]');
   paintIcons(); dialog.showModal();
 }
 
@@ -2528,30 +2604,7 @@ function openNovelAIPresetDialog(mode = 'save') {
   const dialog = overlay.querySelector('dialog');
   dialog.querySelectorAll('[data-action="close-preset-dialog"]').forEach((node) => node.addEventListener('click', () => dialog.close()));
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  dialog.querySelector('form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (presetBusy) return;
-    const name = new FormData(event.target).get('name');
-    const previous = JSON.stringify({ presets: state.novelaiPresets, id: state.novelaiPresetId });
-    event.target.inert = true;
-    try {
-      if (deleting) {
-        state.novelaiPresets = state.novelaiPresets.filter((preset) => preset.id !== selected.id);
-        state.novelaiPresetId = 'default';
-      } else {
-        await saveCurrentPreset('novelai', name);
-      }
-      persist();
-      dialog.close();
-      render();
-      host.querySelector('[data-nai-preset]')?.focus({ preventScroll: true });
-      toast(deleting ? '预设已删除，当前参数已保留' : '新预设已保存');
-    } catch (error) {
-      const snapshot = JSON.parse(previous);
-      state.novelaiPresets = snapshot.presets; state.novelaiPresetId = snapshot.id;
-      dialog.querySelector('.nai-dialog-error').textContent = error.message;
-    } finally { event.target.inert = false; }
-  });
+  bindPresetDialog(dialog, 'novelai', deleting, selected, '[data-nai-preset]');
   paintIcons();
   dialog.showModal();
 }
@@ -2610,26 +2663,7 @@ function openComfyPresetDialog(deleting = false) {
   const dialog = overlay.querySelector('dialog');
   dialog.querySelectorAll('[data-action="close-comfy-dialog"]').forEach((node) => node.addEventListener('click', () => dialog.close()));
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  dialog.querySelector('form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (presetBusy) return;
-    const name = new FormData(event.target).get('name');
-    const previous = JSON.stringify({ presets: state.comfyPresets, id: state.comfyPresetId });
-    event.target.inert = true;
-    try {
-      if (deleting) {
-        state.comfyPresets = state.comfyPresets.filter((preset) => preset.id !== selected.id);
-        state.comfyPresetId = 'default';
-      } else await saveCurrentPreset('comfyui', name);
-      persist(); dialog.close(); render();
-      host.querySelector('[data-comfy-preset]')?.focus({ preventScroll: true });
-      toast(deleting ? '预设已删除，当前工作流已保留' : '工作流预设已保存');
-    } catch (error) {
-      const snapshot = JSON.parse(previous);
-      state.comfyPresets = snapshot.presets; state.comfyPresetId = snapshot.id;
-      dialog.querySelector('.nai-dialog-error').textContent = error.name === 'QuotaExceededError' ? '浏览器配置空间不足，请先删除一些预设' : error.message;
-    } finally { event.target.inert = false; }
-  });
+  bindPresetDialog(dialog, 'comfyui', deleting, selected, '[data-comfy-preset]');
   paintIcons(); dialog.showModal();
 }
 
@@ -2709,18 +2743,7 @@ function openSDWebUIPresetDialog(deleting = false) {
   const dialog = overlay.querySelector('dialog');
   dialog.querySelectorAll('[data-action="sdwebui-dialog-close"]').forEach((node) => node.addEventListener('click', () => dialog.close()));
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  dialog.querySelector('form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const previous = structuredClone({ presets: state.sdwebuiPresets, id: state.sdwebuiPresetId });
-    try {
-      if (deleting) { state.sdwebuiPresets = state.sdwebuiPresets.filter((item) => item.id !== selected.id); state.sdwebuiPresetId = 'default'; persist(); }
-      else await saveCurrentPreset('sdwebui', String(new FormData(event.target).get('name')));
-      dialog.close(); render(); toast(deleting ? '预设已删除' : '预设已保存');
-    } catch (error) {
-      state.sdwebuiPresets = previous.presets; state.sdwebuiPresetId = previous.id;
-      dialog.querySelector('.nai-dialog-error').textContent = error.message;
-    }
-  });
+  bindPresetDialog(dialog, 'sdwebui', deleting, selected, '[data-sdwebui-preset]');
   paintIcons(); dialog.showModal();
 }
 
@@ -3072,13 +3095,13 @@ async function switchConnectionProfile(id) {
     await saveConnection(provider);
     const entry = state.connectionProfiles[provider].find((item) => item.id === id);
     if (!entry) throw new Error('接口配置不存在');
-    const key = await credentialRequest('read', provider, { ref: entry.connection.keyRef });
+    const key = await credentialRequest('read', provider, { ref: entry.connection.keyRef, fresh: true });
     setCurrentConnection(state, provider, entry.connection);
     state.connectionProfileIds[provider] = id;
     Object.assign(credentials[provider], { key, endpoint: entry.connection.endpoint, auth: entry.connection.auth || 'none' });
     credentialState[provider].revision++;
     credentialState[provider].dirty = false;
-    credentialState[provider].error = false;
+    credentialState[provider].error = false; credentialState[provider].stage = '';
     credentialState[provider].message = key ? credentialSavedMessage(entry.connection.keyRef) : '';
     keyVisible = false;
     resetConnection();
@@ -3106,22 +3129,20 @@ function connectionDialog(action) {
     const submit = dialog.querySelector('[type="submit"]');
     if (submit.disabled || presetBusy) return;
     submit.disabled = true;
-    let previous;
     try {
       await presetOperation(async () => {
-        await saveConnection(provider);
-        previous = structuredClone(state);
-        if (action === 'delete') deleteConnectionProfile(state, provider, id);
-        else if (action === 'rename') {
-          const name = dialog.querySelector('[name="name"]').value.trim();
-          if (!name || state.connectionProfiles[provider].some((entry) => entry.id !== id && entry.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('名称为空或已存在');
-          selected.name = name;
-        } else saveConnectionProfile(state, provider, dialog.querySelector('[name="name"]').value);
-        persist();
+        if (action === 'new' || action === 'copy') await saveConnection(provider, { verify: true });
+        await commitLibraryEdit(provider, () => {
+          if (action === 'delete') deleteConnectionProfile(state, provider, id);
+          else if (action === 'rename') {
+            const name = dialog.querySelector('[name="name"]').value.trim();
+            if (!name || state.connectionProfiles[provider].some((entry) => entry.id !== id && entry.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('名称为空或已存在');
+            state.connectionProfiles[provider].find((entry) => entry.id === id).name = name;
+          } else saveConnectionProfile(state, provider, dialog.querySelector('[name="name"]').value);
+        });
       });
       dialog.close(); render(); toast(action === 'delete' ? '接口配置已删除' : '接口配置已保存');
     } catch (error) {
-      if (previous) state = previous;
       dialog.querySelector('.nai-dialog-error').textContent = error.message;
     } finally { submit.disabled = false; }
   };
@@ -3539,12 +3560,13 @@ export function applyHostContext(chat) {
   else refreshBackgroundStatus();
 }
 
-function toast(message) {
+function toast(message, kind) {
   const root = document.getElementById('toast-root');
-  root.innerHTML = `<div class="ui-toast">${icon('circle-check')}<span>${esc(message)}</span></div>`;
+  const failure = kind === 'error';
+  root.innerHTML = `<div class="ui-toast">${icon(failure ? 'circle-alert' : 'circle-check')}<span>${esc(message)}</span></div>`;
   paintIcons();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => root.replaceChildren(), 2200);
+  toastTimer = setTimeout(() => root.replaceChildren(), failure ? 5500 : 2200);
 }
 
 let galleryIndexTimer;
@@ -5087,16 +5109,20 @@ export function mountPlugin(root, next) {
       case 'start-guide': await guideAction('open'); revealSetting('.start-guide'); break;
       case 'connection-new': case 'connection-copy': case 'connection-rename': case 'connection-delete':
         connectionDialog(target.dataset.action.replace('connection-', '')); break;
+      case 'preset-bind-current':
+        ({ novelai: commitNovelAIFields, openai: commitOpenAIFields, comfyui: commitComfyFields, sdwebui: commitSDWebUIFields }[state.provider])();
+        await updateCurrentPreset(state.provider, AUTO_BIND);
+        break;
       case 'connection-save':
         try {
           await presetOperation(async () => {
-            const provider = state.provider; await saveConnection(provider);
+            const provider = state.provider; await saveConnection(provider, { verify: true });
             const selected = state.connectionProfiles[provider].find((entry) => entry.id === state.connectionProfileIds[provider]);
             if (!selected) throw new Error('请先新增接口');
-            saveConnectionProfile(state, provider, selected.name, selected.id); persist();
+            await commitLibraryEdit(provider, () => saveConnectionProfile(state, provider, selected.name, selected.id));
           });
           render(); toast('接口配置已更新');
-        } catch (error) { toast(error.message); }
+        } catch (error) { toast(error.message, 'error'); }
         break;
       case 'artist-new': case 'artist-capture': case 'artist-copy':
         if (!await discardArtistChanges()) break;
@@ -5235,7 +5261,7 @@ export function mountPlugin(root, next) {
       case 'sdwebui-save-preset':
         commitSDWebUIFields();
         if (state.sdwebuiPresetId === 'default') openSDWebUIPresetDialog();
-        else try { await saveCurrentPreset('sdwebui'); toast('预设已更新'); } catch (error) { toast(error.message); }
+        else await updateCurrentPreset('sdwebui');
         break;
       case 'sdwebui-delete-preset': openSDWebUIPresetDialog(true); break;
       case 'sdwebui-swap-size':
@@ -5274,10 +5300,7 @@ export function mountPlugin(root, next) {
       case 'openai-save-preset':
         commitOpenAIFields();
         if (state.openaiPresetId === 'default') openOpenAIPresetDialog();
-        else {
-          try { await saveCurrentPreset('openai'); toast('预设已更新'); }
-          catch (error) { toast(error.message); }
-        }
+        else await updateCurrentPreset('openai');
         break;
       case 'openai-delete-preset': openOpenAIPresetDialog(true); break;
       case 'openai-swap-size':
@@ -5340,10 +5363,7 @@ export function mountPlugin(root, next) {
       case 'comfy-save-preset':
         commitComfyFields();
         if (state.comfyPresetId === 'default') openComfyPresetDialog();
-        else {
-          try { await saveCurrentPreset('comfyui'); toast('工作流预设已更新'); }
-          catch (error) { toast(error.message); }
-        }
+        else await updateCurrentPreset('comfyui');
         break;
       case 'comfy-load-preset':
         try { await loadCurrentPreset('comfyui', state.comfyPresetId); } catch (error) { toast(error.message); render(); } break;
@@ -5370,10 +5390,7 @@ export function mountPlugin(root, next) {
       case 'nai-save-preset':
         commitNovelAIFields();
         if (state.novelaiPresetId === 'default') openNovelAIPresetDialog();
-        else {
-          try { await saveCurrentPreset('novelai'); toast('预设已更新'); }
-          catch (error) { toast(error.message); }
-        }
+        else await updateCurrentPreset('novelai');
         break;
       case 'nai-delete-preset': openNovelAIPresetDialog('delete'); break;
       case 'nai-swap-size':
@@ -5688,7 +5705,7 @@ export function mountPlugin(root, next) {
           if (state.assistant.source === 'api') resetAssistantModels();
         }
         const current = credentialState[state.provider];
-        current.dirty = true; current.revision++; current.error = false;
+        current.dirty = true; current.revision++; current.error = false; current.stage = 'pending';
         current.message = '秘钥待保存';
         scheduleConnectionSave(state.provider);
         updateCredentialStatus();

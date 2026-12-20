@@ -15,6 +15,7 @@ let uiStateFlush = () => {};
 const uiSyncListeners = new Set();
 const uiSync = new UIStateSync({ changed: (value) => { for (const listener of uiSyncListeners) listener(value); } });
 export const getUIStateSync = () => ({ ...uiSync.value });
+export const waitForUIStateReceipt = () => uiSync.waitForReceipt();
 export function subscribeUIStateSync(listener) { uiSyncListeners.add(listener); return () => uiSyncListeners.delete(listener); }
 export function registerUIStateFlush(flush) { uiStateFlush = flush; }
 const secretRequests = new Map();
@@ -196,7 +197,7 @@ export function currentAccount() { return environment().account || 'preview'; }
 export function credentialRequest(action, provider, value = {}) {
   if (!isInstalled()) {
     previewVault ||= createCredentialVault({ account: 'preview', storage: getBrowserStorage() });
-    return action === 'read' ? previewVault.read(provider, value.ref) : previewVault.write(provider, value.key, value.ref);
+    return action === 'read' ? previewVault.read(provider, value.ref, { fresh: value.fresh === true }) : previewVault.write(provider, value.key, value.ref);
   }
   return new Promise((resolve, reject) => {
     const requestId = randomUUID();

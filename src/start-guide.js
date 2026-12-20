@@ -33,10 +33,17 @@ const localEndpoint = (endpoint) => {
   catch { return false; }
 };
 
-export function imageReadiness({ provider, endpoint = '', hasKey, auth = 'none', credentialError = '',
+function credentialStatus(stage, detail, action) {
+  if (stage === 'pending') return status('checking', '秘钥保存中', detail, action);
+  if (stage === 'missing') return status('missing', '未配置秘钥', detail, action);
+  const label = stage === 'read' ? '秘钥读取失败' : stage === 'verify' ? '秘钥校验失败' : '秘钥保存失败';
+  return status('error', label, detail, action);
+}
+
+export function imageReadiness({ provider, endpoint = '', hasKey, auth = 'none', credentialError = '', credentialStage = '',
   model = '', workflowReady = true, route = 'resolved', probe = {}, generated = false, enabled = true }) {
   if (!enabled) return status('missing', '插件已关闭', '在插件设置中启用', 'settings');
-  if (credentialError) return status('error', '秘钥未保存', credentialError, 'connection');
+  if (credentialError) return credentialStatus(credentialStage, credentialError, 'connection');
   if (provider === 'novelai') {
     if (!hasKey) return status('missing', '未配置秘钥', '填写 NovelAI 或第三方秘钥', 'connection');
     if (['error', 'unknown', 'empty'].includes(route)) return status('missing', '接口待确认', '核对秘钥或填写第三方接口地址', 'connection');
@@ -59,11 +66,11 @@ export function imageReadiness({ provider, endpoint = '', hasKey, auth = 'none',
 
 export function assistantReadiness({ source = 'tavern', endpoint = '', hasKey, model = '', tavernCurrent = '',
   installed = false, modelSource = '', modelsError = '', busy = false, enabled = true, succeeded = false,
-  credentialError = '', models = [] }) {
+  credentialError = '', credentialStage = '', models = [] }) {
   if (!enabled) return status('missing', '插件已关闭', '在插件设置中启用', 'settings');
   if (busy) return status('checking', '正在处理', '文字任务进行中', 'assistant');
   if (source === 'api') {
-    if (credentialError) return status('error', '秘钥未保存', credentialError, 'assistant-config');
+    if (credentialError) return credentialStatus(credentialStage, credentialError, 'assistant-config');
     if (!validEndpoint(endpoint)) return status('missing', '文字地址未配置', '填写独立 API 地址', 'assistant-config');
     if (!hasKey && !localEndpoint(endpoint)) return status('missing', '文字秘钥未配置', '填写助手 API Key', 'assistant-config');
     if (!model.trim()) return status('missing', '文字模型未选择', '输入模型名称或读取模型列表', 'assistant-config');

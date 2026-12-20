@@ -1,4 +1,5 @@
 import { SETTINGS_DEFAULTS } from './ui/settings.js';
+import { AUTO_BIND } from './connections.js';
 import { normalizeNovelAI } from './ui/novelai.js';
 import { normalizeOpenAI } from './ui/openai.js';
 import { normalizeComfyParams } from './ui/comfyui.js';
@@ -51,7 +52,7 @@ export function settingsResetPatch(state, scopes) {
     } else throw new Error('当前生图模式无效，请先选择生图模式');
     patch[{ novelai: 'novelaiPresetId', openai: 'openaiPresetId',
       comfyui: 'comfyPresetId', sdwebui: 'sdwebuiPresetId' }[provider]] = 'default';
-    patch.presetBindings = { ...state.presetBindings, [provider]: '' };
+    patch.presetBindings = { ...state.presetBindings, [provider]: AUTO_BIND };
     if (!state.characterSceneOverrideProvider || state.characterSceneOverrideProvider === provider) {
       patch.characterSceneOverride = null;
       patch.characterSceneOverrideProvider = '';

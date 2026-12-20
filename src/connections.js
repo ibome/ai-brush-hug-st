@@ -1,6 +1,19 @@
 import { randomUUID } from './crypto-compat.js';
 import { credentialError, credentialFailure } from './credential-errors.js';
 export const CONNECTION_PROVIDERS = ['novelai', 'openai', 'comfyui', 'sdwebui'];
+// Never persist this UI choice as an ID: a preset always points to a real profile.
+export const AUTO_BIND = '@current';
+export const presetListKey = (provider) => ({ novelai: 'novelaiPresets', openai: 'openaiPresets',
+  comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' })[provider];
+export const presetIdKey = (provider) => presetListKey(provider).slice(0, -1) + 'Id';
+export const currentPreset = (state, provider) => state[presetListKey(provider)]
+  ?.find((entry) => entry.id === state[presetIdKey(provider)]);
+export function presetBinding(preset) {
+  if (!preset || preset.id === 'default') return AUTO_BIND;
+  if (preset.connectionProfileId && preset.autoBindConnection === true) return AUTO_BIND;
+  // Existing unbound presets must continue to be parameter-only after an upgrade.
+  return preset.connectionProfileId || (preset.connection ? 'legacy' : '');
+}
 const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : '';
 const timeout = (value, fallback, max) => Math.max(5, Math.min(max, Math.round(Number(value) || fallback)));
 
@@ -50,7 +63,8 @@ export function normalizeConnections(state) {
       const name = text(entry?.name, 40).trim();
       if (!entry || !validProfileId(entry.id) || !name || ids.has(entry.id) || names.has(name.toLocaleLowerCase())) return [];
       ids.add(entry.id); names.add(name.toLocaleLowerCase());
-      return [{ id: entry.id, name, connection: normalizeConnection(provider, entry.connection) }];
+      return [{ id: entry.id, name, connection: normalizeConnection(provider, entry.connection),
+        ...(entry.autoManaged === true ? { autoManaged: true } : {}) }];
     });
     if (!migrated && !entries.length) {
       const current = normalizeConnection(provider, state.connections[provider]);
@@ -62,15 +76,13 @@ export function normalizeConnections(state) {
         return entry.id;
       };
       state.connectionProfileIds[provider] = add('当前接口', current);
-      const presets = state[{ novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider]] || [];
+      const presets = state[presetListKey(provider)] || [];
       for (const preset of presets) {
         if (preset.connection && entries.length < 50) add(preset.name, normalizeConnection(provider, preset.connection));
       }
     } else state.connectionProfileIds[provider] = entries.some((entry) => entry.id === selected[provider]) ? selected[provider] : '';
     state.connectionProfiles[provider] = entries;
-    const preset = state[{ novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider]]
-      ?.find((entry) => entry.id === state[{ novelai: 'novelaiPresetId', openai: 'openaiPresetId', comfyui: 'comfyPresetId', sdwebui: 'sdwebuiPresetId' }[provider]]);
-    state.presetBindings[provider] = preset?.connectionProfileId || (preset?.connection ? 'legacy' : '');
+    state.presetBindings[provider] = presetBinding(currentPreset(state, provider));
   }
   state.connectionLibraryVersion = 1;
 }
@@ -78,14 +90,18 @@ export function normalizeConnections(state) {
 export function presetConnection(provider, preset) {
   if (Object.hasOwn(preset || {}, 'connectionProfileId')) return {
     connectionProfileId: validProfileId(preset.connectionProfileId) ? preset.connectionProfileId : '',
+    ...(validProfileId(preset.connectionProfileId) && preset.autoBindConnection === true ? { autoBindConnection: true } : {}),
   };
   return preset?.connection && typeof preset.connection === 'object'
     ? { connection: normalizeConnection(provider, preset.connection) } : {};
 }
 
 export function connectionDirty(state, provider, preset) {
-  if (state.presetBindings?.[provider] !== undefined && state.presetBindings[provider]
-    !== (preset?.connectionProfileId || (preset?.connection ? 'legacy' : ''))) return true;
+  if (state.presetBindings?.[provider] !== undefined && state.presetBindings[provider] !== presetBinding(preset)) return true;
+  if (preset?.autoBindConnection && preset.connectionProfileId) {
+    const entry = state.connectionProfiles[provider].find((row) => row.id === preset.connectionProfileId);
+    return !entry || !matchesCurrent(state, provider, entry);
+  }
   if (Object.hasOwn(preset || {}, 'connectionProfileId')) return false;
   return Boolean(preset?.connection) && JSON.stringify(normalizeConnection(provider, state.connections?.[provider]))
     !== JSON.stringify(normalizeConnection(provider, preset.connection));
@@ -93,7 +109,7 @@ export function connectionDirty(state, provider, preset) {
 
 export function applyPresetConnection(state, provider, preset, { keepConnection = false } = {}) {
   const value = keepConnection ? null : resolvePresetConnection(state, provider, preset);
-  if (state.presetBindings) state.presetBindings[provider] = preset?.connectionProfileId || (preset?.connection ? 'legacy' : '');
+  if (state.presetBindings) state.presetBindings[provider] = presetBinding(preset);
   if (!value) return;
   setCurrentConnection(state, provider, value);
   if (state.connectionProfileIds) state.connectionProfileIds[provider] = preset.connectionProfileId
@@ -142,14 +158,46 @@ export async function preparePresetConnection(state, provider, preset, readKey) 
   }
 }
 
+export function matchesCurrent(state, provider, entry) {
+  return JSON.stringify(entry.connection) === JSON.stringify(normalizeConnection(provider, state.connections[provider]));
+}
+
+function autoProfile(state, provider, preset) {
+  const entries = state.connectionProfiles[provider];
+  const selected = entries.find((row) => row.id === state.connectionProfileIds[provider]);
+  const same = selected && matchesCurrent(state, provider, selected) ? selected
+    : entries.find((row) => matchesCurrent(state, provider, row));
+  if (same) {
+    state.connectionProfileIds[provider] = same.id;
+    return same.id;
+  }
+  // Never replace a shared service or a different manually maintained profile.
+  const shared = selected && state[presetListKey(provider)]?.some((row) =>
+    row.id !== preset.id && row.connectionProfileId === selected.id);
+  const own = selected?.autoManaged && preset.autoBindConnection && preset.connectionProfileId === selected.id;
+  const initial = normalizeConnection(provider);
+  if (provider === 'openai' && selected?.connection.endpoint === 'https://api.openai.com/v1') initial.endpoint = selected.connection.endpoint;
+  const empty = selected?.name === '当前接口' && JSON.stringify(selected.connection) === JSON.stringify(initial);
+  const entry = !shared && (own || empty)
+    ? saveConnectionProfile(state, provider, selected.name, selected.id)
+    : saveConnectionProfile(state, provider, uniqueName(entries, `${preset.name} 接口`));
+  entry.autoManaged = true;
+  return entry.id;
+}
+
 export function savePresetBinding(state, provider, preset) {
-  const id = state.presetBindings?.[provider];
+  const binding = state.presetBindings?.[provider];
+  const id = binding === AUTO_BIND ? autoProfile(state, provider, preset) : binding;
+  if (id && id !== 'legacy' && !state.connectionProfiles[provider].some((entry) => entry.id === id)) {
+    throw new Error('绑定接口不存在');
+  }
   delete preset.connection;
   delete preset.connectionProfileId;
+  delete preset.autoBindConnection;
   if (id === 'legacy' || id === undefined) preset.connection = normalizeConnection(provider, state.connections[provider]);
   else {
-    if (id && !state.connectionProfiles[provider].some((entry) => entry.id === id)) throw new Error('绑定接口不存在');
     preset.connectionProfileId = id || '';
+    if (binding === AUTO_BIND) preset.autoBindConnection = true;
   }
   return preset;
 }
@@ -174,8 +222,51 @@ export function deleteConnectionProfile(state, provider, id) {
   assertProvider(provider);
   state.connectionProfiles[provider] = state.connectionProfiles[provider].filter((entry) => entry.id !== id);
   if (state.connectionProfileIds[provider] === id) state.connectionProfileIds[provider] = '';
-  for (const preset of state[{ novelai: 'novelaiPresets', openai: 'openaiPresets', comfyui: 'comfyPresets', sdwebui: 'sdwebuiPresets' }[provider]] || []) {
-    if (preset.connectionProfileId === id) preset.connectionProfileId = '';
+  for (const preset of state[presetListKey(provider)] || []) {
+    if (preset.connectionProfileId === id) {
+      if (preset.autoBindConnection && preset.id === state[presetIdKey(provider)]) state.presetBindings[provider] = '';
+      preset.connectionProfileId = '';
+      delete preset.autoBindConnection;
+    }
   }
   if (state.presetBindings[provider] === id) state.presetBindings[provider] = '';
+}
+
+// Keep the live interface (and any freshly verified credential) separate from the
+// preset library. A failed size check or host save must not leave a half-bound preset.
+export async function editConnectionLibrary(state, provider, edit, commit) {
+  const list = presetListKey(provider), id = presetIdKey(provider);
+  const previous = { presets: state[list], id: state[id], profiles: state.connectionProfiles[provider],
+    selected: state.connectionProfileIds[provider], binding: state.presetBindings[provider] };
+  state[list] = structuredClone(previous.presets);
+  state.connectionProfiles[provider] = structuredClone(previous.profiles);
+  try {
+    const result = edit();
+    await commit();
+    return result;
+  } catch (error) {
+    state[list] = previous.presets;
+    state[id] = previous.id;
+    state.connectionProfiles[provider] = previous.profiles;
+    state.connectionProfileIds[provider] = previous.selected;
+    state.presetBindings[provider] = previous.binding;
+    throw error;
+  }
+}
+
+export async function verifyConnectionKey(provider, connection, request, expected = '') {
+  const { keyRef, endpoint, auth } = connection;
+  if (!keyRef) {
+    if (expected.trim()) throw credentialError('CREDENTIAL_VERIFY');
+    let local = false;
+    try { local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(endpoint).hostname); } catch {}
+    if (provider === 'novelai' || (provider === 'openai' && !local) || (auth && auth !== 'none')) {
+      throw credentialError('CREDENTIAL_REQUIRED');
+    }
+    return '';
+  }
+  const value = await request('read', provider, { ref: keyRef, fresh: true });
+  if (!value) throw credentialError('CREDENTIAL_MISSING');
+  if (expected.trim() && value !== expected.trim()) throw credentialError('CREDENTIAL_VERIFY');
+  return value;
 }

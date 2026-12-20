@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeExperience, imageReadiness, assistantReadiness, storageReadiness, guideSteps, guideStepComplete, failureActions } from './start-guide.js';
 
+test('credential status distinguishes a read failure from a pending write or failed verification', () => {
+  for (const [stage, label] of [['read', '秘钥读取失败'], ['pending', '秘钥保存中'], ['write', '秘钥保存失败'],
+    ['verify', '秘钥校验失败'], ['missing', '未配置秘钥']]) {
+    const options = { credentialError: 'fixture', credentialStage: stage };
+    assert.equal(imageReadiness({ ...options, provider: 'novelai' }).label, label);
+    assert.equal(assistantReadiness({ ...options, source: 'api' }).label, label);
+  }
+});
+
 test('first-use defaults preserve established users and never change automation', () => {
   assert.equal(normalizeExperience(null).level, 'common');
   assert.deepEqual(normalizeExperience(null, true), { version: 1, level: 'full', goal: '', dismissed: true, completed: false });

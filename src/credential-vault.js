@@ -36,6 +36,7 @@ export function createCredentialVault({ account, storage, request, serverRequest
         throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
       }).catch((error) => {
         if (accountVaultStatus === probe) accountVaultStatus = null;
+        if (error?.status === 403) throw credentialError('CREDENTIAL_DENIED');
         if (error?.code === 'CREDENTIAL_LEGACY_ACCOUNT') throw credentialError(error.code);
         throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
       });
@@ -53,14 +54,18 @@ export function createCredentialVault({ account, storage, request, serverRequest
   async function readAccount(provider, id) {
     if (!serverRequest) throw credentialError('CREDENTIAL_ACCOUNT_STORAGE');
     try { return (await serverRequest('credential/read', { provider, id }))?.value; }
-    catch (error) { throw credentialError(error?.status === 404 ? 'CREDENTIAL_MISSING' : 'CREDENTIAL_ACCOUNT_STORAGE'); }
+    catch (error) {
+      if (error?.status === 403) throw credentialError('CREDENTIAL_DENIED');
+      throw credentialError(error?.status === 404 ? 'CREDENTIAL_MISSING' : 'CREDENTIAL_ACCOUNT_STORAGE');
+    }
   }
-  async function read(provider, ref) {
+  async function read(provider, ref, { fresh = false } = {}) {
     assertProvider(provider);
     if (!ref) return '';
     if (!validKeyRef(ref)) throw credentialError('CREDENTIAL_INVALID');
     const cacheId = `${provider}:${ref}`;
-    if (cache.has(cacheId)) return cache.get(cacheId);
+    if (fresh) cache.delete(cacheId);
+    else if (cache.has(cacheId)) return cache.get(cacheId);
     const [store, id] = ref.split(':');
     let value;
     if (store === 'account') {
@@ -88,7 +93,7 @@ export function createCredentialVault({ account, storage, request, serverRequest
       }
     }
     if (typeof value !== 'string' || !value) throw credentialError('CREDENTIAL_MISSING');
-    cache.set(cacheId, value);
+    if (!fresh) cache.set(cacheId, value);
     return value;
   }
   async function write(provider, value, ref = '') {
@@ -120,9 +125,18 @@ export function createCredentialVault({ account, storage, request, serverRequest
         });
         if (!validKeyRef(`account:${saved?.id}`) || (legacyId && saved.id !== legacyId)) throw credentialError('CREDENTIAL_SERVER');
         const result = `account:${saved.id}`;
+        // A successful write response alone doesn't guarantee the next device can read it.
+        try {
+          if (await readAccount(provider, saved.id) !== key) throw credentialError('CREDENTIAL_VERIFY');
+        } catch (error) {
+          if (error?.code === 'CREDENTIAL_DENIED') throw error;
+          throw credentialError('CREDENTIAL_VERIFY');
+        }
         cache.set(`${provider}:${result}`, key);
         return result;
       } catch (error) {
+        if (['CREDENTIAL_VERIFY', 'CREDENTIAL_DENIED'].includes(error?.code)) throw error;
+        if (error?.status === 403) throw credentialError('CREDENTIAL_DENIED');
         throw credentialError(error?.status === 409 ? 'CREDENTIAL_ACCOUNT_CONFLICT' : 'CREDENTIAL_ACCOUNT_STORAGE');
       }
     }

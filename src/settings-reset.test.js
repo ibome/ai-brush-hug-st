@@ -58,7 +58,7 @@ test('current NovelAI reset restores the built-in style and preserves the select
   assert.equal(patch.novelai.steps, NOVELAI_DEFAULTS.steps);
   assert.equal(patch.novelai.model, 'nai-diffusion-3');
   assert.equal(patch.novelaiPresetId, 'default');
-  assert.equal(patch.presetBindings.novelai, '');
+  assert.equal(patch.presetBindings.novelai, '@current');
   assert.equal(patch.novelaiPresets, undefined);
   assert.equal(patch.openai, undefined);
 });

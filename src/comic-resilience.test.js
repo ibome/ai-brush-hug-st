@@ -17,6 +17,21 @@ test('settings acknowledgements are revision-bound and an unconfirmed save can b
   assert.equal(sync.value.status, 'error');
   assert.ok(!sync.value.error.includes('upstream'));
 });
+test('explicit preset save waits for the latest host receipt and rejects negative or missing receipts', async () => {
+  const sync = new UIStateSync({ timeout: 20 });
+  sync.begin('first');
+  const receipt = sync.waitForReceipt();
+  sync.begin('second'); sync.receive('first', 'stale'); sync.receive('second');
+  await receipt;
+  sync.begin('failed');
+  const failed = sync.waitForReceipt();
+  sync.receive('failed', 'fixture-private');
+  await assert.rejects(failed, /未能接收/);
+  sync.begin('timeout');
+  await assert.rejects(sync.waitForReceipt(), /尚未确认/);
+  assert.equal(sync.waiters.size, 0);
+});
+
 test('preview cache remains bounded and does not evict usable images for an oversized thumbnail', () => {
   const cache = new Map(), blob = new Blob(['1234']);
   assert.equal(cacheComicPreview(cache, 'first', blob, 8), true);

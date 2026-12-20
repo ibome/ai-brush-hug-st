@@ -5,6 +5,9 @@ const messages = {
   CREDENTIAL_TIMEOUT: '秘钥存储响应超时，请关闭重复的酒馆页面后重试',
   CREDENTIAL_UNAVAILABLE: '当前浏览器的秘钥存储不可用，请到「调试工具」检查存储后重试',
   CREDENTIAL_MISSING: '无法读取此秘钥。如果它只保存在旧设备，请回原设备保存迁移；否则请在接口配置重新填写并保存',
+  CREDENTIAL_REQUIRED: '此接口需要秘钥，请先填写；如只需保存画风等参数，请选择「仅保存参数」',
+  CREDENTIAL_VERIFY: '秘钥回读校验失败，未更新接口绑定。请检查酒馆账号和存储状态后重试',
+  CREDENTIAL_DENIED: '当前账号无权访问酒馆秘钥库。请在「扩展组件」检测授权，联系管理员后重试',
   CREDENTIAL_ACCOUNT_STORAGE: '酒馆账号秘钥库暂不可用，请更新服务器存储组件并重启酒馆；旧浏览器秘钥请在原设备打开后保存迁移',
   CREDENTIAL_LEGACY_ACCOUNT: '旧版增强组件无法为此账号保存秘钥。请管理员更新服务器组件至 0.22.1 或以上并重启酒馆，然后重新保存',
   CREDENTIAL_ACCOUNT_CONFLICT: '酒馆账号秘钥记录冲突或已达上限，请保留原设置并联系管理员检查',
@@ -29,3 +32,10 @@ export const credentialSavedMessage = (ref) => ref?.startsWith('browser:')
   ? '秘钥已保存在当前浏览器，请使用同一浏览器与酒馆地址读取'
   : ref?.startsWith('account:') ? '秘钥已加密保存在酒馆账号，支持同账号换设备读取'
     : ref ? '秘钥已保存在酒馆账号' : '当前秘钥已清空';
+
+export function credentialLocation(ref) {
+  if (ref?.startsWith('account:')) return '酒馆账号（加密）';
+  if (ref?.startsWith('tavern:')) return '酒馆原生秘钥库';
+  if (ref?.startsWith('browser:')) return '当前浏览器（仅本机）';
+  return '';
+}

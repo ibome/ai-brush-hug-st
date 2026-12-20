@@ -4,7 +4,8 @@
 .named-connections small { color: var(--muted); font-weight: normal; }
 .named-connection-actions { display: flex; gap: 3px; flex-wrap: wrap; }
 .preset-binding { margin-bottom: 18px; }
-.preset-binding-note { margin: -10px 0 18px; color: var(--secondary); font-size: 12px; }
+.preset-binding-note { margin: -10px 0 18px; color: var(--secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.preset-binding-note .ui-button { min-height: 36px; font-size: 12px; padding: 6px 10px; }
 .artist-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
 .artist-toolbar .search-input { flex: 1; min-width: 180px; }
 .artist-toolbar > select { max-width: 170px; min-height: 36px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; padding: 6px 9px; }

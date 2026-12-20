@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCredentialVault } from './credential-vault.js';
 import { credentialError, credentialFailure, credentialSavedMessage } from './credential-errors.js';
-import { normalizeConnections, normalizeConnection, preparePresetConnection, saveConnectionProfile, deleteConnectionProfile, setCurrentConnection } from './connections.js';
+import { AUTO_BIND, editConnectionLibrary, normalizeConnections, normalizeConnection, preparePresetConnection, resolvePresetConnection,
+  saveConnectionProfile, deleteConnectionProfile, setCurrentConnection, verifyConnectionKey } from './connections.js';
 globalThis.window = { addEventListener() {} };
 const { normalizeNovelAIState, saveNovelAIPreset, loadNovelAIPreset, novelAIPresetDirty } = await import('./ui/novelai.js');
 const { normalizeOpenAIState, saveOpenAIPreset, loadOpenAIPreset } = await import('./ui/openai.js');
 const { normalizeComfyState, saveComfyPreset, loadComfyPreset } = await import('./ui/comfyui.js');
 const { normalizeSDWebUIState, saveSDWebUIPreset, loadSDWebUIPreset } = await import('./ui/sdwebui.js');
-const { renderPresetBinding } = await import('./ui/named-connections.js');
+const { renderPresetBinding, presetSavedMessage } = await import('./ui/named-connections.js');
 const { captureSnapshot } = await import('./ui/drawings.js');
 
 const storage = () => {
@@ -87,11 +88,12 @@ test('saving an existing preset records connection changes and preserves earlier
 test('parameter-only presets preserve connections; named bindings use the latest saved service', () => {
   for (const [provider, save, load] of [
     ['novelai', saveNovelAIPreset, loadNovelAIPreset], ['openai', saveOpenAIPreset, loadOpenAIPreset],
-    ['comfyui', saveComfyPreset, loadComfyPreset],
+    ['comfyui', saveComfyPreset, loadComfyPreset], ['sdwebui', saveSDWebUIPreset, loadSDWebUIPreset],
   ]) {
     const state = fixture();
     setCurrentConnection(state, provider, { endpoint: 'https://fixture.example/a', keyRef: ref });
     const named = saveConnectionProfile(state, provider, 'A');
+    state.presetBindings[provider] = '';
     const params = save(state, 'Only parameters');
     assert.equal(params.connectionProfileId, '');
     assert.equal(params.connection, undefined);
@@ -100,6 +102,7 @@ test('parameter-only presets preserve connections; named bindings use the latest
     assert.equal(state.connections[provider].endpoint, 'https://fixture.example/b');
     state.presetBindings[provider] = named.id;
     const bound = save(state, 'Bound');
+    assert.match(presetSavedMessage(state, provider), /未带入当前修改/);
     load(state, bound.id);
     assert.equal(state.connections[provider].keyRef, ref);
     state.connections[provider].endpoint = 'https://fixture.example/updated';
@@ -111,6 +114,146 @@ test('parameter-only presets preserve connections; named bindings use the latest
     load(state, bound.id);
     assert.equal(state.connections[provider].endpoint, 'https://fixture.example/updated');
   }
+});
+
+test('default save binds every provider to an actual interface and restores after a clean reload', () => {
+  for (const [provider, normalize, save, load] of [
+    ['novelai', normalizeNovelAIState, saveNovelAIPreset, loadNovelAIPreset],
+    ['openai', normalizeOpenAIState, saveOpenAIPreset, loadOpenAIPreset],
+    ['comfyui', normalizeComfyState, saveComfyPreset, loadComfyPreset],
+    ['sdwebui', normalizeSDWebUIState, saveSDWebUIPreset, loadSDWebUIPreset],
+  ]) {
+    const state = fixture();
+    state.provider = provider;
+    const keyRef = `account:${crypto.randomUUID()}`;
+    setCurrentConnection(state, provider, { endpoint: 'https://a.example', auth: 'bearer', keyRef, key: 'dummy-plaintext' });
+    assert.equal(state.presetBindings[provider], AUTO_BIND);
+    const first = save(state, '第一套');
+    assert.equal(first.autoBindConnection, true);
+    assert.equal(first.connectionProfileId, state.connectionProfileIds[provider]);
+    assert.notEqual(first.connectionProfileId, AUTO_BIND);
+    assert.equal(state.connectionProfiles[provider].length, 1);
+    assert.match(presetSavedMessage(state, provider), /酒馆账号（加密）/);
+    assert.ok(!JSON.stringify(state).includes('dummy-plaintext'));
+    const fresh = JSON.parse(JSON.stringify(state));
+    normalize(fresh); normalizeConnections(fresh);
+    assert.equal(fresh.presetBindings[provider], AUTO_BIND);
+    setCurrentConnection(fresh, provider, { endpoint: 'https://b.example' });
+    load(fresh, first.id);
+    assert.equal(fresh.connections[provider].keyRef, keyRef);
+    assert.equal(fresh.connections[provider].endpoint, 'https://a.example');
+    save(fresh);
+    assert.equal(fresh.connectionProfiles[provider].length, 1);
+    deleteConnectionProfile(fresh, provider, first.connectionProfileId);
+    assert.equal(fresh.presetBindings[provider], '');
+    assert.match(presetSavedMessage(fresh, provider), /仅保存了出图参数/);
+  }
+});
+
+test('old unbound presets keep their behavior until explicitly upgraded, even on reload', () => {
+  const state = fixture();
+  state.provider = 'novelai';
+  state.novelaiPresetId = 'old';
+  state.novelaiPresets = [{ id: 'old', name: '旧预设', connectionProfileId: '', params: state.novelai }];
+  state.connections.novelai.keyRef = ref;
+  normalizeConnections(state);
+  const old = saveNovelAIPreset(state);
+  assert.equal(old.connectionProfileId, '');
+  assert.match(renderPresetBinding(state, old), /绑定当前接口并保存/);
+  state.presetBindings.novelai = AUTO_BIND;
+  saveNovelAIPreset(state);
+  assert.equal(resolvePresetConnection(state, 'novelai', old).keyRef, ref);
+  assert.doesNotMatch(renderPresetBinding(state, old), /绑定当前接口并保存/);
+  state.presetBindings.novelai = '';
+  saveNovelAIPreset(state);
+  normalizeConnections(state);
+  assert.equal(state.presetBindings.novelai, '');
+  assert.equal(resolvePresetConnection(state, 'novelai', old), null);
+});
+
+test('auto binding shares unchanged profiles but never overwrites a shared or manually named profile', () => {
+  const state = fixture();
+  state.connections.novelai.keyRef = ref;
+  const first = saveNovelAIPreset(state, 'A'), second = saveNovelAIPreset(state, 'B');
+  assert.equal(first.connectionProfileId, second.connectionProfileId);
+  state.connections.novelai.keyRef = `account:${crypto.randomUUID()}`;
+  assert.equal(novelAIPresetDirty(state), true);
+  saveNovelAIPreset(state);
+  assert.notEqual(first.connectionProfileId, second.connectionProfileId);
+  assert.equal(resolvePresetConnection(state, 'novelai', first).keyRef, ref);
+  const id = second.connectionProfileId;
+  state.connections.novelai.endpoint = 'https://example.test';
+  saveNovelAIPreset(state);
+  assert.equal(second.connectionProfileId, id);
+  assert.equal(novelAIPresetDirty(state), false);
+  const manual = saveConnectionProfile(state, 'novelai', '手动接口');
+  saveNovelAIPreset(state);
+  assert.equal(second.connectionProfileId, manual.id);
+  state.connections.novelai.endpoint = 'https://new.example';
+  saveNovelAIPreset(state);
+  assert.notEqual(second.connectionProfileId, manual.id);
+  assert.equal(manual.connection.endpoint, 'https://example.test');
+});
+
+test('rejected settings and oversized workflow leave no new profiles or partial updates', async () => {
+  const state = fixture();
+  state.connections.novelai.keyRef = ref;
+  saveNovelAIPreset(state, 'Existing');
+  state.connections.novelai.keyRef = `account:${crypto.randomUUID()}`;
+  state.novelai.steps = 8;
+  const before = structuredClone(state);
+  for (const name of [undefined, 'New']) {
+    await assert.rejects(editConnectionLibrary(state, 'novelai', () => saveNovelAIPreset(state, name),
+      async () => { throw new Error('host rejected'); }), /host rejected/);
+    assert.deepEqual(state, before);
+  }
+  state.comfyPresets.push({ id: 'large', name: '已满', config: { graph: 'x'.repeat(1536 * 1024) } });
+  state.connections.comfyui.endpoint = 'https://workflow.example';
+  const full = structuredClone(state);
+  await assert.rejects(editConnectionLibrary(state, 'comfyui', () => saveComfyPreset(state, 'Too large'),
+    () => assert.fail('must not persist')), /空间已满/);
+  assert.deepEqual(state, full);
+});
+
+test('a positive write response is not sufficient when read-back differs or access is denied', async () => {
+  for (const deniedAt of ['', 'credential/status', 'credential/write', 'credential/read']) {
+    const saved = storage();
+    const vault = createCredentialVault({ account: 'alice', storage: saved, serverRequest: async (action) => {
+      if (action === deniedAt) throw Object.assign(new Error('private server error'), { status: 403 });
+      if (action === 'credential/status') return { available: true, version: 1, encrypted: true };
+      if (action === 'credential/write') return { id: crypto.randomUUID() };
+      assert.equal(action, 'credential/read');
+      return { value: 'wrong' };
+    } });
+    await assert.rejects(vault.write('novelai', 'fixture-only'), { code: deniedAt ? 'CREDENTIAL_DENIED' : 'CREDENTIAL_VERIFY' });
+    assert.equal(saved.data.size, 0);
+  }
+});
+
+test('explicit save rechecks actual storage, detects stale cache and never accepts a different value', async () => {
+  const saved = storage();
+  const vault = createCredentialVault({ account: 'fixture', storage: saved, database: { read: async () => '' } });
+  const keyRef = await vault.write('novelai', 'test-only');
+  const request = (action, provider, options) => {
+    assert.equal(action, 'read'); assert.equal(options.fresh, true);
+    return vault.read(provider, options.ref, options);
+  };
+  await assert.rejects(verifyConnectionKey('novelai', { keyRef }, request, 'different'), { code: 'CREDENTIAL_VERIFY' });
+  assert.equal(await vault.read('novelai', keyRef), 'test-only');
+  saved.data.clear();
+  await assert.rejects(verifyConnectionKey('novelai', { keyRef }, request), { code: 'CREDENTIAL_MISSING' });
+  await assert.rejects(vault.read('novelai', keyRef), { code: 'CREDENTIAL_MISSING' });
+});
+
+test('credentials are optional only for supported keyless connections', async () => {
+  const never = () => assert.fail('no credential lookup without a reference');
+  for (const provider of ['comfyui', 'sdwebui', 'openai']) {
+    assert.equal(await verifyConnectionKey(provider, { endpoint: 'http://127.0.0.1:8123', auth: 'none' }, never), '');
+    await assert.rejects(verifyConnectionKey(provider, { endpoint: 'https://image.example', auth: 'bearer' }, never),
+      { code: 'CREDENTIAL_REQUIRED' });
+  }
+  await assert.rejects(verifyConnectionKey('novelai', {}, never), { code: 'CREDENTIAL_REQUIRED' });
+  await assert.rejects(verifyConnectionKey('openai', { endpoint: 'https://image.example' }, never), { code: 'CREDENTIAL_REQUIRED' });
 });
 
 test('connection migration is idempotent, deduplicates saved connections, and preserves legacy snapshots', () => {
