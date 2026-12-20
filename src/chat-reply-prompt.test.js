@@ -29,6 +29,18 @@ test('new installs use the chat model; upgrades and existing assistant users kee
   assert.equal(calls.at(-1)[1], '');
 });
 
+test('selecting the visible chat modes switches between built-in rules, worldbook tags and assistant analysis', () => {
+  const { state } = fixture({ settingsVersion: 1, chatTagSource: 'tags' });
+  selectChatDrawingMode(state, 'tavern');
+  assert.equal(chatDrawingMode(state), 'tavern');
+  assert.equal(state.assistant.autoPrompt, false);
+  selectChatDrawingMode(state, 'tags');
+  assert.equal(chatDrawingMode(state), 'tags');
+  selectChatDrawingMode(state, 'assistant');
+  assert.equal(chatDrawingMode(state), 'assistant');
+  assert.equal(state.assistant.autoPrompt, true);
+});
+
 test('default delimiters use the built-in worldbook and changing either delimiter selects the custom format', () => {
   const defaults = fixture();
   defaults.prompt.start('normal');
@@ -77,4 +89,18 @@ test('background calls, disabled settings, and incomplete image connections do n
     prompt.start('quiet');
     assert.equal(calls.at(-1)[1], '');
   }
+});
+
+test('switching to tags clears the previous rule and a normal reply can re-enable it once', () => {
+  const { state, prompt, calls } = fixture();
+  prompt.start('normal', {}, false);
+  selectChatDrawingMode(state, 'tags');
+  prompt.start('regenerate', {}, false);
+  prompt.clear();
+  assert.deepEqual(calls.map(([, text]) => Boolean(text)), [true, false]);
+  selectChatDrawingMode(state, 'tavern');
+  prompt.start('normal', {}, false);
+  prompt.clear();
+  prompt.clear();
+  assert.deepEqual(calls.map(([, text]) => Boolean(text)), [true, false, true, false]);
 });

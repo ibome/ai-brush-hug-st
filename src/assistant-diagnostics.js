@@ -70,10 +70,10 @@ export function createAssistantTrace(operation, settings, { version = '', build 
         .map((key) => [key, bounded(summary?.[key])]));
     },
     request(messages, entries = []) {
-      record.messages = messages.slice(0, 144).map((row, index) => ({
+      record.messages = messages.map((row, index) => ({
         order: index + 1, role: roles.has(row.role) ? row.role : 'system', characters: bounded(row.content?.length),
       }));
-      record.presetOrder = entries.slice(0, 128).map((row, index) => ({
+      record.presetOrder = entries.map((row, index) => ({
         order: index + 1, role: roles.has(row.role) ? row.role : 'system', characters: bounded(row.content?.length),
       }));
       this.presetNames = entries.map((row) => label(row.name, 120));

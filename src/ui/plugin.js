@@ -61,6 +61,7 @@ import { AssistantWorkflowPanel } from './assistant-workflow.js';
 import { TaskPromptPanel } from './assistant-rules.js';
 import { START_GOALS, normalizeExperience, imageReadiness, assistantReadiness, storageReadiness, failureActions, guideSteps, guideStepComplete } from '../start-guide.js';
 import { renderStartGuide, renderReadiness, renderFailureActions, readinessBadge, guideCommand, renderFirstSuccess } from './start-guide.js';
+import { selectChatDrawingMode } from '../chat-reply-prompt.js';
 import { FirstSuccessVerification } from '../first-success.js';
 import { experienceFold } from './experience.js';
 import { buildProfileMessages, manualProfileSource } from '../profile-ai.js';
@@ -253,9 +254,15 @@ window.addEventListener('pagehide', () => pendingSave.flush());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pendingSave.flush(); });
 state.history = Array.isArray(state.history) ? state.history.filter((id) => samples.some((sample) => sample.id === id)) : [...initial.history];
 state.favorites = Array.isArray(state.favorites) ? state.favorites.filter((id) => samples.some((sample) => sample.id === id)) : [];
+const hadSavedSettings = Boolean(savedUI.settingsVersion);
+const hadExplicitChatMode = ['tavern', 'tags'].includes(savedUI.chatTagSource);
 if (!state.settingsVersion) {
   state.page = 'settings';
-  state.settingsVersion = 1;
+  state.settingsVersion = 2;
+  state.chatTagSource = 'tavern';
+} else if (state.settingsVersion < 2) {
+  state.settingsVersion = 2;
+  if (!hadExplicitChatMode && hadSavedSettings) state.chatTagSource = 'tags';
 }
 if (state.page === 'preferences') state.page = 'settings';
 delete state.single;
@@ -5020,8 +5027,8 @@ export function mountPlugin(root, next) {
       try { await guideAction(target.dataset.guideAction, target); } catch (error) { toast(error.message); }
       return;
     }
-    if (['tags', 'assistant'].includes(target.dataset.guideChatMode)) {
-      state.assistant.autoPrompt = target.dataset.guideChatMode === 'assistant';
+    if (['tavern', 'tags', 'assistant'].includes(target.dataset.guideChatMode)) {
+      selectChatDrawingMode(state, target.dataset.guideChatMode);
       state.auto = true; state.inline = true; state.experience.completed = false;
       persist(); render(true); return;
     }
@@ -5052,6 +5059,11 @@ export function mountPlugin(root, next) {
       if (!await discardProfileChanges()) return;
       if (target.dataset.profileScope) profileUI.scope = target.dataset.profileScope;
       loadProfileDraft(target.dataset.profileSelect); render(); return;
+    }
+    if (target.dataset.choice === 'chatDrawingMode') {
+      selectChatDrawingMode(state, target.dataset.value);
+      state.auto = true; state.inline = true;
+      persist(); render(true); return;
     }
     if (target.dataset.choice && ['generationMode', 'cacheLocation'].includes(target.dataset.choice)) {
       if (target.dataset.choice === 'cacheLocation') { await switchImageStorage(target.dataset.value); return; }

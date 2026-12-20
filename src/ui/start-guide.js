@@ -1,6 +1,7 @@
 import { escapeHtml as esc } from '../config.js';
 import { icon } from '../icons.js';
 import { START_GOALS, CHAT_DRAWING_MODES, guideSteps, guideStepComplete } from '../start-guide.js';
+import { chatDrawingMode } from '../chat-reply-prompt.js';
 import '../styles/start-guide.css';
 
 const glyph = (code) => ({ ready: 'circle-check', configured: 'circle-check', missing: 'circle', error: 'circle-alert',
@@ -15,6 +16,7 @@ export function readinessBadge(row, attribute = '') {
 
 export function renderStartGuide(state, readiness) {
   const experience = state.experience;
+  const drawingMode = chatDrawingMode(state);
   const verification = `<div data-first-success-root>${renderFirstSuccess(readiness.verification, experience.goal)}</div>`;
   if (experience.dismissed || experience.completed) return `<section class="start-guide-entry" aria-label="使用引导">
     <span>${icon('compass')}使用引导</span>${guideCommand('open', experience.completed ? '重新查看' : experience.goal ? '继续设置' : '开始设置', 'arrow-right')}</section>${verification}`;
@@ -27,8 +29,12 @@ export function renderStartGuide(state, readiness) {
     <div class="start-goals" role="group" aria-label="想先做什么">${START_GOALS.map(([id, name, symbol]) =>
       `<button type="button" data-guide-goal="${id}" aria-pressed="${experience.goal === id}">${icon(symbol)}<span>${name}</span>${experience.goal === id ? icon('check') : ''}</button>`).join('')}</div>
     ${experience.goal === 'chat' ? `<div class="start-chat-modes" role="group" aria-label="聊天配图来源">${CHAT_DRAWING_MODES.map(([id, name]) =>
-      `<button type="button" data-guide-chat-mode="${id}" aria-pressed="${Boolean(state.assistant.autoPrompt) === (id === 'assistant')}">${icon(id === 'tags' ? 'braces' : 'sparkles')}<span>${name}</span></button>`).join('')}</div>
-      <p class="storage-scope">${state.assistant.autoPrompt ? '由文字模型分析聊天剧情，需要配置提示词助手。' : '在酒馆导入并启用生图世界书，识别回复里的提示词块；只需配置生图接口，无需配置文字模型。'}</p>` : ''}
+      `<button type="button" data-guide-chat-mode="${id}" aria-pressed="${drawingMode === id}">${icon(id === 'tags' ? 'braces' : id === 'assistant' ? 'sparkles' : 'message-circle-plus')}<span>${name}</span></button>`).join('')}</div>
+      <p class="storage-scope">${drawingMode === 'tavern'
+        ? '无需导入生图世界书，插件会在本轮酒馆聊天中临时加入内置规则；只需配置生图接口。'
+        : drawingMode === 'assistant'
+          ? '由文字模型分析聊天剧情，需要配置提示词助手。'
+          : '使用酒馆中已启用的生图世界书或回复里已有的提示词标签。'}</p>` : ''}
     ${experience.goal ? `<div class="start-guide-progress"><span>配置进度 ${done} / ${steps.length}</span><progress max="${steps.length}" value="${done}" aria-label="首次配置进度"></progress></div>
       <ol class="start-checklist">${steps.map((row) => `<li data-readiness="${row.result.code}">
         <div><strong>${esc(row.label)}${row.optional ? '<small>提示词块模式可跳过</small>' : ''}</strong>

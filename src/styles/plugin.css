@@ -873,6 +873,8 @@ button, strong, label { overflow-wrap: anywhere; }
 .settings-segmented button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 10px; border-radius: max(0px, calc(var(--radius) - 2px)); color: var(--secondary); font-size: 12px; white-space: nowrap; }
 .settings-segmented button svg { width: 15px; height: 15px; }
 .settings-segmented button.selected { color: var(--accent); background: var(--bg); box-shadow: 0 1px 3px #0000000c, inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--border)); }
+.chat-drawing-mode-control { margin-bottom: 10px; }
+.settings-inline-help { margin: 0 0 16px; color: var(--secondary); font-size: 11px; line-height: 1.7; }
 .setting-number { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .number-unit { display: flex; align-items: center; min-width: 0; height: 38px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .number-unit input { width: 100%; min-width: 0; height: 100%; padding: 8px 10px; border: 0; background: transparent; font-size: 12px; }

@@ -43,7 +43,7 @@ function fixture() {
 const current = { presetMode: 'current' };
 const named = { presetMode: 'named', presetId: id('openai', 'My preset') };
 
-test('preset settings default off and persist only bounded identities and selections', () => {
+test('preset settings default off and persist only valid identities and selections', () => {
   assert.equal(normalizeAssistant().presetMode, 'none');
   const settings = normalizeAssistant({ ...named,
     presetSelection: { id: named.presetId, entries: ['main', 'main'], content: 'DO-NOT-SAVE' },
@@ -51,7 +51,7 @@ test('preset settings default off and persist only bounded identities and select
   assert.deepEqual(settings.presetSelection, { id: named.presetId, entries: ['main'] });
   assert.ok(!JSON.stringify(settings).includes('DO-NOT-SAVE'));
   assert.equal(normalizeAssistantPreset({ presetId: 'bad', presetMode: 'bad' }).presetId, '');
-  assert.equal(normalizeAssistantPreset({ presetSelection: { id: named.presetId, entries: Array(129).fill('x') } }).presetSelection, null);
+  assert.equal(normalizeAssistantPreset({ presetSelection: { id: named.presetId, entries: Array(129).fill('x') } }).presetSelection.entries.length, 1);
 });
 
 test('directory lists preset metadata only and chooses current API family', () => {
@@ -178,7 +178,7 @@ test('system prompt presets work for text completion and named saved system prom
   assert.equal(resolveAssistantPreset(context, { presetMode: 'named', presetId: id('sysprompt', 'System') }).entries[0].content, 'Saved system');
 });
 
-test('missing, ambiguous, duplicate and oversized presets fail explicitly', () => {
+test('missing, ambiguous and duplicate presets fail explicitly while oversized presets remain usable', () => {
   const { context, saved } = fixture();
   assert.throws(() => resolveAssistantPreset(context, { ...named, presetId: id('openai', 'Deleted') }), /已删除/);
   saved.prompt_order = [{ character_id: 1, order: [] }, { character_id: 2, order: [] }];
@@ -189,7 +189,12 @@ test('missing, ambiguous, duplicate and oversized presets fail explicitly', () =
   assert.throws(() => resolveAssistantPreset(context, named), /重复/);
   saved.prompts.pop();
   saved.prompts[0].content = 'x'.repeat(64001);
-  assert.throws(() => resolveAssistantPreset(context, named), /过长/);
+  saved.prompts.push(...Array.from({ length: 128 }, (_, index) => ({
+    identifier: `long-${index}`, role: 'system', content: 'y'.repeat(2000),
+  })));
+  const oversized = resolveAssistantPreset(context, named);
+  assert.equal(oversized.entries.length, 133);
+  assert.equal(oversized.entries[0].content.length, 64001);
 });
 
 test('composed requests retain roles plus final built-in JSON rules and source material', () => {
@@ -202,7 +207,8 @@ test('composed requests retain roles plus final built-in JSON rules and source m
   assert.deepEqual(composeAssistantPresetMessages(base, null, {}), base);
   assert.equal(validateAssistantMessages(messages), true);
   assert.equal(validateAssistantMessages([{ role: 'tool', content: 'bad' }, ...base]), false);
-  assert.equal(validateAssistantMessages(Array(145).fill(base[0])), false);
+  assert.equal(validateAssistantMessages(Array(145).fill(base[0])), true);
+  assert.equal(validateAssistantMessages([{ role: 'system', content: 'x'.repeat(300000) }, ...base]), true);
   assert.equal(validateAssistantMessages([null, base[1]]), false);
 });
 

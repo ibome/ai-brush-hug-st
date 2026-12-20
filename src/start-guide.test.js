@@ -11,6 +11,10 @@ test('first-use defaults preserve established users and never change automation'
     chat: { auto: true, inline: true, assistant: { autoPrompt: false } } });
   assert.equal(chat.some((row) => row.id === 'assistant'), false);
   assert.equal(chat.find((row) => row.id === 'chat').result.canSubmit, true);
+  assert.match(chat.find((row) => row.id === 'chat').result.detail, /内置规则/);
+  const tags = guideSteps({ goal: 'chat' }, { image: configured, assistant: missing, storage: configured,
+    chat: { chatTagSource: 'tags', auto: true, inline: true, assistant: { autoPrompt: false } } });
+  assert.match(tags.find((row) => row.id === 'chat').result.detail, /提示词块/);
   assert.equal(guideSteps({ goal: 'chat' }, { image: configured, assistant: missing, storage: configured,
     chat: { assistant: { autoPrompt: true } } }).some((row) => row.id === 'assistant'), true);
   assert.ok(!guideSteps({ goal: 'manual' }, { image: configured, storage: configured }).some((row) => row.id === 'assistant'));

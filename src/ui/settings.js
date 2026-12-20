@@ -2,6 +2,7 @@ import { escapeHtml } from '../config.js';
 import { icon } from '../icons.js';
 import { CHARACTER_THEMES } from './appearance.js';
 import { CHAT_DEFAULTS } from '../chat.js';
+import { chatDrawingMode } from '../chat-reply-prompt.js';
 import { experienceFold } from './experience.js';
 
 export const PROMPT_TRIGGER_FORMAT = Object.freeze({
@@ -35,6 +36,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   cleanupOlderThanDays: 7,
   triggerPrefix: PROMPT_TRIGGER_FORMAT.prefix,
   triggerSuffix: PROMPT_TRIGGER_FORMAT.suffix,
+  chatTagSource: 'tavern',
 });
 
 export const SETTING_LIMITS = {
@@ -58,6 +60,7 @@ export function normalizeSettings(input = {}) {
     cacheLocation: ['browser', 'server'],
     cleanupMode: ['manual', 'time', 'count'],
     cleanupUnit: ['hours', 'days'],
+    chatTagSource: ['tavern', 'tags'],
   };
   for (const [key, values] of Object.entries(choices)) {
     if (values.includes(source[key])) result[key] = source[key];
@@ -87,6 +90,7 @@ const numeric = (key, label, value, unit, step = '1') => `<label class="setting-
 export function renderSettings(state, additions = '', guide = '') {
   const count = state.history.length;
   const queue = state.generationMode === 'queue';
+  const drawingMode = chatDrawingMode(state);
   const cleanupOptions = [['manual', '不自动清理'], ['time', '定时清空'], ['count', '达到数量清理']];
   return `<div class="page-heading settings-page-heading"><div><h1>插件设置</h1><p>灵画师</p></div><div class="settings-heading-actions"><span class="settings-save-status" data-workspace-save role="status"></span><button type="button" class="ui-button secondary" data-action="settings-reset">${icon('rotate-ccw')}<span>重置设置</span></button></div></div>
     ${guide}
@@ -113,6 +117,14 @@ export function renderSettings(state, additions = '', guide = '') {
       </section>`)}
       <section class="settings-band" aria-labelledby="display-heading">
         <div class="settings-band-heading"><h2 id="display-heading">${icon('message-square')}触发与展示</h2></div>
+        <div class="setting-control chat-drawing-mode-control"><span>聊天配图方式</span>${segmented('chatDrawingMode', '聊天配图方式', drawingMode, [
+          ['tavern', '随酒馆回复', 'message-circle-plus'], ['tags', '世界书标签', 'braces'], ['assistant', '助手分析', 'sparkles'],
+        ])}</div>
+        <p class="settings-inline-help">${drawingMode === 'tavern'
+          ? '不需要导入生图世界书。插件会在酒馆本轮聊天中临时加入内置生图规则，使用酒馆当前模型和预设。'
+          : drawingMode === 'assistant'
+            ? '由提示词助手分析聊天剧情，需要配置文字模型；可选择跟随酒馆或独立 API。'
+            : '使用酒馆已启用的生图世界书，或只识别回复中已经存在的提示词标签。'}</p>
         <div class="activation-grid trigger-display-grid">
           ${switchRow('auto', '自动生图', state.auto, '角色新回复完成后识别指定格式中的提示词并生成图片。关闭后可点击提示词位置的按钮手动生成；旧消息不会自动补图。')}
           ${switchRow('confirm', '生成前确认提示词', state.confirm, '生图前可检查、修改本次任务的提示词，确认后再生成。关闭后直接提交。')}

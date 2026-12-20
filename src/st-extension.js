@@ -18,6 +18,7 @@ import { createExtensionUpdater } from './extension-update.js';
 import { createUpdateNotice } from './ui/update-notice.js';
 import { createExtensionAPI, apiError } from './extension-api.js';
 import { getBrowserStorage } from './browser-cache.js';
+import { createChatReplyPrompt } from './chat-reply-prompt.js';
 import { hostEnvironment, resolveHostAccount, isWindowMessage, postWindowMessage, showExtensionSurface } from './host-compat.js';
 
 const VERSION = RELEASE.version;
@@ -84,10 +85,12 @@ async function start() {
     nativeUpdates: hostInfo.kind === 'tauritavern' });
   const assistantHost = createAssistantHost({ getContext, settings: () => ui.assistant,
     post, isBusy: () => textGenerating, reader: (action, data, signal) => chatLink.read(action, data, signal) });
-  const textStarted = (type, _options, dryRun) => {
+  const replyPrompt = createChatReplyPrompt(getContext, () => ui);
+  const textStarted = (type, options, dryRun) => {
+    replyPrompt.start(type, options, dryRun);
     if (!dryRun && type !== 'quiet') textGenerating = true;
   };
-  const textEnded = () => { textGenerating = false; };
+  const textEnded = () => { textGenerating = false; replyPrompt.clear(); };
   const textStartEvent = context.eventTypes?.GENERATION_AFTER_COMMANDS ? 'GENERATION_AFTER_COMMANDS' : 'GENERATION_STARTED';
   const textEvents = [[textStartEvent, textStarted], ['GENERATION_ENDED', textEnded], ['GENERATION_STOPPED', textEnded]]
     .map(([key, handler]) => [context.eventTypes?.[key], handler]).filter(([type]) => type);
@@ -453,6 +456,7 @@ async function start() {
     document.removeEventListener('visibilitychange', checkForUpdates);
     floatingMenu.destroy();
     updateNotice.destroy();
+    replyPrompt.clear();
     chatLink?.destroy();
     assistantHost.destroy();
     extensionAPI.destroy();

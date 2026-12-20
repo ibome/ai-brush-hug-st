@@ -790,10 +790,11 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       if (chatImageTaskBusy(previous)) {
         notice('这张图已有待处理任务，请先继续或取消原任务'); scheduledRender(); return;
       }
-      if (['failed', 'uncertain'].includes(previous?.status)
-        && !window.confirm(previous.status === 'uncertain'
-          ? '上次请求的结果尚未确认，服务端可能已经生成。继续将重新提交生图请求，可能再次计费。是否继续？'
-          : '将使用当前接口配置重新提交生图请求，可能再次计费。是否继续？')) return;
+      if (['failed', 'uncertain'].includes(previous?.status)) {
+        notice(previous.status === 'uncertain'
+          ? '上次请求的结果尚未确认，将重新提交生图请求'
+          : '将使用当前接口配置重新提交生图请求');
+      }
       const latest = (await store.versions(row.id, row.storageLocation)).find((item) => item.id === row.id);
       if (!latest || !chatImageBelongsTo(latest, entry.binding) || !isCurrent(entry)) return;
       const requestId = randomUUID();
@@ -843,8 +844,9 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       if (previous && (!navigator.locks && CHAT_PENDING.has(previous.status))) {
         notice('任务记录待核对，请先检查服务端任务'); return;
       }
-      if (previous && (!draftPlan || previous.status !== 'drafted')
-        && !window.confirm('这张配图有任务记录。请先核对服务端是否已经生成；继续会使用当前接口配置重新提交生图请求，可能再次计费。')) return;
+      if (previous && (!draftPlan || previous.status !== 'drafted')) {
+        notice('正在使用当前接口配置重新提交生图请求');
+      }
       const requestId = randomUUID();
       const record = await store.reserve(entry.binding, requestId, Boolean(previous));
       if (!record) {

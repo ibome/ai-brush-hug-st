@@ -6,6 +6,7 @@ export const START_GOALS = Object.freeze([
   ['comic', '制作漫画', 'panels-top-left'],
 ]);
 export const CHAT_DRAWING_MODES = Object.freeze([
+  ['tavern', '随酒馆回复配图'],
   ['tags', '世界书提示词块'],
   ['assistant', '助手分析剧情'],
 ]);
@@ -90,13 +91,16 @@ export function storageReadiness({ location = 'browser', loading = false, error 
 
 export function guideSteps(experience, { image, assistant, storage, chat = {} }) {
   const autoPrompt = chat.assistant?.autoPrompt ?? chat.autoPrompt;
+  const drawingMode = autoPrompt ? 'assistant' : chat.chatTagSource === 'tags' || (!chat.chatTagSource && chat.settingsVersion) ? 'tags' : 'tavern';
   const steps = [{ id: 'image', label: '配置生图接口', page: 'connection', result: image }];
   if (experience.goal === 'comic' || experience.goal === 'chat' && autoPrompt) {
     steps.push({ id: 'assistant', label: '配置文字模型', page: 'assistant', result: assistant });
   }
   if (experience.goal === 'chat') steps.push({ id: 'chat', label: '聊天触发与展示', page: 'chat-settings',
     result: chat.inline && (chat.auto || autoPrompt)
-      ? status('configured', '自动配图已开启', autoPrompt ? '使用提示词助手分析剧情' : '识别回复中的提示词块', 'chat-settings', true)
+      ? status('configured', '自动配图已开启',
+        drawingMode === 'assistant' ? '使用提示词助手分析剧情'
+          : drawingMode === 'tavern' ? '使用插件内置规则跟随酒馆回复' : '识别回复中的提示词块', 'chat-settings', true)
       : status('missing', '需要核对自动配图', '检查自动生图与聊天图片展示开关', 'chat-settings') });
   steps.push({ id: 'storage', label: '选择图片存储', page: 'storage-settings', result: storage });
   return steps;

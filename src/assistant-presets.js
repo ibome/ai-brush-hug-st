@@ -1,6 +1,5 @@
 const APIS = ['openai', 'sysprompt'];
 const LABELS = { openai: '聊天补全', sysprompt: '系统提示词' };
-const MAX_ENTRIES = 128;
 const idFor = (api, name) => JSON.stringify([api, name]);
 
 export function parseAssistantPresetId(value) {
@@ -17,7 +16,7 @@ export function normalizeAssistantPreset(value = {}) {
   const presetId = parseAssistantPresetId(value.presetId) ? value.presetId : '';
   const selection = value.presetSelection;
   const presetSelection = selection && parseAssistantPresetId(selection.id) && Array.isArray(selection.entries)
-    && selection.entries.length <= MAX_ENTRIES && selection.entries.every((id) => typeof id === 'string' && id.length <= 500)
+    && selection.entries.every((id) => typeof id === 'string' && id.length <= 500)
     ? { id: selection.id, entries: [...new Set(selection.entries)] } : null;
   return { presetMode, presetId, presetSelection };
 }
@@ -90,7 +89,7 @@ export function resolveAssistantPreset(context, value) {
     : manager.getCompletionPresetByName?.(name);
   if (!preset || typeof preset !== 'object') throw new Error('酒馆预设已删除或无法读取，请重新选择');
   const warnings = [], entries = [], rows = [], unlistedRows = [], identifiers = new Set();
-  let skipped = 0, total = 0;
+  let skipped = 0;
   const add = (item, enabled, listed = true) => {
     if (!item || typeof item.identifier !== 'string' || !item.identifier || item.identifier.length > 500) {
       throw new Error('预设条目标识无效，请在酒馆中检查预设');
@@ -104,10 +103,6 @@ export function resolveAssistantPreset(context, value) {
     if (typeof item.content !== 'string' || !item.content.trim()) { row.kind = 'empty'; skipped++; return; }
     if (!['system', 'user', 'assistant'].includes(row.role)) { row.kind = 'unsupported'; skipped++; return; }
     const expansion = expandAssistantPresetMacros(item.content, context);
-    total += expansion.content.length;
-    if (entries.length >= MAX_ENTRIES || expansion.content.length > 64000 || total > 120000) {
-      throw new Error('预设文字过长，请精简酒馆预设后重试（最多 128 条、12 万字符）');
-    }
     entries.push({ id: item.identifier, name: String(item.name || item.identifier).slice(0, 500),
       role: item.role || 'system', content: expansion.content, enabled: Boolean(enabled),
       unresolved: expansion.unresolved });
@@ -163,15 +158,14 @@ export function selectedAssistantPresetEntries(preset, settings) {
 }
 
 export function validateAssistantMessages(messages) {
-  return Array.isArray(messages) && messages.length >= 2 && messages.length <= MAX_ENTRIES + 16
+  return Array.isArray(messages) && messages.length >= 2
     && messages.every((item) => item && ['system', 'user', 'assistant'].includes(item.role)
-      && typeof item.content === 'string' && item.content.length <= 150000)
-    && messages.reduce((total, item) => total + item.content.length, 0) <= 250000;
+      && typeof item.content === 'string');
 }
 
 export function composeAssistantPresetMessages(base, preset, settings) {
   const entries = selectedAssistantPresetEntries(preset, settings);
   const messages = [...entries.map(({ role, content }) => ({ role, content })), ...base];
-  if (!validateAssistantMessages(messages)) throw new Error('提示词助手请求过长，请减少预设或上下文内容');
+  if (!validateAssistantMessages(messages)) throw new Error('提示词助手消息格式无效');
   return messages;
 }
