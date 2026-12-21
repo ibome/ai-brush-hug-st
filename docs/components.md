@@ -30,7 +30,7 @@
 
 ## 酒馆账号秘钥库
 
-配套 `linghuashi-storage` 服务器组件 **0.22.1／协议 2** 提供账号隔离的 API 秘钥库。启用后，新保存的 NovelAI、OpenAI 兼容、ComfyUI、SDWebUI、提示词助手和本地组件秘钥会使用 AES-256-GCM 加密后存入当前酒馆账号目录；插件设置只保存随机引用。同一酒馆账号在另一设备登录后可读取。
+配套 `linghuashi-storage` 服务器组件 **0.22.2／协议 2** 提供账号隔离的 API 秘钥库。启用后，新保存的 NovelAI、OpenAI 兼容、ComfyUI、SDWebUI、提示词助手和本地组件秘钥会使用 AES-256-GCM 加密后存入当前酒馆账号目录；插件设置只保存随机引用。同一酒馆账号在另一设备登录后可读取。
 
 - 需要管理员安装或更新服务器组件、启用 `enableServerPlugins: true` 并重启酒馆。
 - 加密主密钥保存在酒馆数据根目录的 `.linghuashi/credential-master.key`，秘钥记录保存在对应账号的 `linghuashi/credentials.v1.json`。主密钥丢失会导致原秘钥记录无法解密；备份或迁移酒馆时，请保留主密钥和对应账号数据，并限制备份的访问权限。通过网络访问酒馆时请使用 HTTPS，因为生图请求仍需要在浏览器会话中使用秘钥。

@@ -3,10 +3,9 @@ import { passageHint, passageOptions } from './chat-passage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bindAssistantSlot, bindImageSlots, bindSmartSlot, bindingIsCurrent, isPassage } from './chat.js';
-import { freePassageSlot, passageLocation, passageNumbers, passageReaderEnd, pinPassage, rememberPassage, selectedPassage } from './chat-passage.js';
+import { freePassageSlot, passageLocation, passageNumbers, pinPassage, rememberPassage, selectedPassage } from './chat-passage.js';
 import { findBoundMessage, collectAssistantContext } from './assistant-host.js';
 import { buildAssistantMessages, parseAssistantResult } from './prompt-assistant.js';
-import { buildReadingSnapshot } from './chat-reader.js';
 import { storedAssistantPlan } from '../server/linghuashi-storage/assistant-plan.mjs';
 import { checkAssistantPlan } from './assistant-lint.js';
 import { selectedIllustration } from './assistant-workflow.js';
@@ -24,10 +23,8 @@ test('passage selection takes only checked text and anchors to the last selected
   const picked = selectedPassage([rows[0], rows[2]]);
   assert.equal(picked.text, '灯塔\n灯塔');
   assert.equal(passageLocation(rows, picked.anchor), rows[2]);
-  assert.equal(passageReaderEnd('灯塔\n旧场景\n灯塔\n海面', picked.anchor), '灯塔\n旧场景\n灯塔'.length);
   assert.equal(passageLocation(rows.slice(1), '第4段：旧场景'), rows[1]);
   assert.equal(passageLocation(rows, '第5段：灯塔'), null);
-  assert.equal(passageReaderEnd('未找到', picked.anchor), 3);
   assert.throws(() => selectedPassage([]), /选择/);
   assert.throws(() => selectedPassage([{ number: 2, text: 'x'.repeat(32001) }]), /32000/);
 });
@@ -89,18 +86,6 @@ test('passage index merges local and inherited slots and ignores ordinary tag nu
   rememberPassage(inherited, { ...binding, slot: 9 }); rememberPassage(inherited, binding);
   rememberPassage(local, { ...binding, kind: undefined, slot: 12 });
   assert.deepEqual(passageNumbers(binding.branch, local, inherited), [4, 9, 11]);
-});
-
-test('reading and export place the selected image and the original tagged image independently', async () => {
-  const { ctx, message } = sample();
-  const [{binding: tagged}] = await bindImageSlots(ctx, message);
-  const { binding } = await bindAssistantSlot(ctx, message, 4);
-  const images = [binding, tagged].map((chatBinding, i) => ({ id: 'pic'+i, chatBinding, blob: new Blob(['x']),
-    storageLocation: 'browser', width: 10, height: 20, versionCurrent: true }));
-  const records = [{ binding, storageLocation: 'browser', savedIds: ['pic0'], assistant: { anchor: '第2段：候鸟' } }];
-  const snapshot = await buildReadingSnapshot(ctx, {}, { images, records, warnings: [] });
-  assert.deepEqual(snapshot.messages.at(-1).parts.map((part) => part.text ?? part.images[0].id),
-    ['旧场景\n候鸟落在灯塔。', 'pic0', '\n后文', 'pic1']);
 });
 
 test('passage settings isolate a single shot without changing the normal preset and chat settings', () => {

@@ -19,8 +19,7 @@ function fixture(provider = 'novelai') {
     history: ['image-1'], favorites: ['image-1'], artistLibrary: [{ id: 'artist-1' }],
     characterProfiles: { profiles: [{ id: 'profile-1' }] }, comicLibrary: { projects: [{ id: 'comic-1' }] },
     tagLibrary: { custom: ['tag-1'] }, vibeLibrary: [{ id: 'vibe-1' }], assistantSchemes: [{ id: 'saved-scheme' }],
-    assistantHistory: [{ id: 'history-1' }], assistantInput: 'keep input', assistantDraft: { scenes: ['keep'] },
-    readerSettings: { fontSize: 20 } };
+    assistantHistory: [{ id: 'history-1' }], assistantInput: 'keep input', assistantDraft: { scenes: ['keep'] } };
   normalizeNovelAIState(state); normalizeOpenAIState(state); normalizeComfyState(state); normalizeSDWebUIState(state);
   normalizeConnections(state);
   for (const connection of Object.values(state.connections)) {
@@ -119,7 +118,7 @@ test('all reset scopes leave credentials, preset libraries and stored works unto
     for (const key of ['connections', 'connectionProfiles', 'connectionProfileIds', 'openaiEndpoint',
       'openaiPath', 'openaiTimeout', 'novelaiPresets', 'openaiPresets', 'comfyPresets', 'sdwebuiPresets',
       'history', 'favorites', 'artistLibrary', 'characterProfiles', 'comicLibrary', 'vibeLibrary', 'tagLibrary',
-      'assistantSchemes', 'assistantInput', 'assistantDraft', 'assistantHistory', 'readerSettings']) {
+      'assistantSchemes', 'assistantInput', 'assistantDraft', 'assistantHistory']) {
       assert.strictEqual(next[key], state[key], key);
     }
     assert.deepEqual(state, before);

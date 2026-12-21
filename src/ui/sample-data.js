@@ -16,7 +16,7 @@ export const navigation = [
   { id: 'processing', title: '提示词处理', icon: 'replace' },
   { id: 'generate', title: '生图工坊', icon: 'wand-sparkles' },
   { id: 'gallery', title: '绘图管理', icon: 'images' },
-  { id: 'reader', title: '图文阅读', icon: 'book-open' },
+  { id: 'answers', title: '用户解答', icon: 'messages-square' },
   { id: 'components', title: '扩展组件', icon: 'plug' },
   { id: 'debug', title: '调试工具', icon: 'scan' },
   { id: 'changelog', title: '更新日志', icon: 'history' },

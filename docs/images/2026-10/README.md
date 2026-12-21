@@ -14,7 +14,6 @@
 | `comic-dialogue-mobile.webp` | 隔离 WebKit 测试，展示手机气泡直接编辑 |
 | `comic-protection-mobile.webp` | 隔离 WebKit 测试，展示手动主体保护区 |
 | `comic-format-repair.webp` | 隔离测试，展示故意构造的 JSON 引号错误与修复预览 |
-| `reading.webp` | 隔离测试截图裁切，固定样图占位，展示图文阅读入口 |
 | `debug-tools.webp` | 隔离测试，展示网络、存储和失败记录入口 |
 | `characters-mobile.webp` | 酒馆测试版的角色档案列表，仅展示手机排版 |
 | `local-component-check.webp` | 隔离测试，故意填写无效地址展示组件验证错误 |

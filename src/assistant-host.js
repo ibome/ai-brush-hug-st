@@ -169,7 +169,7 @@ export async function collectAssistantContext(context, options, binding, previou
         sum + ['description', 'personality', 'scenario'].reduce((count, key) => count + String(item.data?.[key] || item[key] || '').length, 0), 0) - (12000 - characterBudget)) : 0 } };
 }
 
-export function createAssistantHost({ getContext, settings, post, isBusy = () => false, textAccess, reader, relay }) {
+export function createAssistantHost({ getContext, settings, post, isBusy = () => false, textAccess, relay }) {
   textAccess ||= createTavernTextAccess({ getContext });
   relay ||= createAssistantRelay({ getContext });
   const active = new Map();
@@ -191,10 +191,7 @@ export function createAssistantHost({ getContext, settings, post, isBusy = () =>
         if (stateWriting || textBusy || isBusy()) throw new Error('当前任务尚未完成，请稍后修改角色状态');
         stateWriting = true; writingState = true;
       }
-      if (['reader-read', 'reader-validate', 'reader-image'].includes(data.action)) {
-        if (!reader) throw new Error('当前宿主不支持图文阅读');
-        value = await reader(data.action, data, controller.signal);
-      } else if (data.action === 'comic-source') {
+      if (data.action === 'comic-source') {
         if (isBusy()) throw new Error('酒馆正在输出回复，请等待完成后读取剧情');
         value = comicSource(getContext(), data.range);
       } else if (data.action === 'context') {

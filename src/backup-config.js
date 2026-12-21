@@ -12,7 +12,6 @@ import { normalizeTagLibrary, mergeTagLibraries, TAG_LIBRARY_BYTES, validateTagT
 import { normalizeWorkbench, normalizeReviews } from './prompt-workbench.js';
 import { normalizeVibeLibrary } from './vibe-library.js';
 import { normalizeSDWebUIState } from './ui/sdwebui.js';
-import { normalizeReaderSettings } from './chat-reader.js';
 import { normalizeComicLibrary, validateComicLibrary, COMIC_LIMITS, comicProjectFile } from './comic.js';
 import { normalizeLocalTools } from './local-tools.js';
 import { validatePromptProcessing, normalizePromptProcessing, saveTriggerRule } from './prompt-triggers.js';
@@ -23,7 +22,7 @@ export const BACKUP_SECTIONS = Object.freeze([
   ['comics', '漫画项目'],
 ]);
 export const CONFIG_KEYS = Object.freeze({
-  general: [...Object.keys(SETTINGS_DEFAULTS), 'drawingReviews', 'readerSettings'],
+  general: [...Object.keys(SETTINGS_DEFAULTS), 'drawingReviews'],
   connections: ['connections', 'connectionProfiles', 'connectionProfileIds', 'connectionLibraryVersion',
     'presetBindings', 'openaiEndpoint', 'openaiPath', 'openaiTimeout', 'comfyTimeout', 'localTools'],
   parameters: ['novelai', 'novelaiPresets', 'novelaiPresetId', 'openai', 'openaiPresets', 'openaiPresetId',
@@ -98,7 +97,6 @@ export function normalizeBackupConfig(value = {}, sections = BACKUP_SECTIONS.map
   state.promptProcessing = validatePromptProcessing(input.promptProcessing);
   state.workbench = normalizeWorkbench(input.workbench);
   state.drawingReviews = normalizeReviews(input.drawingReviews);
-  state.readerSettings = normalizeReaderSettings(input.readerSettings);
   state.comicLibrary = validateComicLibrary(input.comicLibrary || normalizeComicLibrary());
   state.comicLibrary.projects = state.comicLibrary.projects.map((project) => comicProjectFile(project).project);
   state.vibeLibrary = normalizeVibeLibrary(input.vibeLibrary);

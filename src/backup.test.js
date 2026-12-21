@@ -21,10 +21,10 @@ const exportFixture = (options = {}) => createBackup({ state: fixture(), section
   assets: emptyAssets, readKey: async () => 'fixture-secret-value', ...options });
 
 test('configuration export excludes transient UI, raw keys, drafts and unknown fields', () => {
-  const source = { ...fixture(), key: 'private', assistantInput: 'private scene', assistantDraft: { positive: 'private' },
+  const source = { ...fixture(), readerSettings: { fontSize: 20 }, key: 'private', assistantInput: 'private scene', assistantDraft: { positive: 'private' },
     assistantHistory: [{ plan: { positive: 'private historical prompt' } }], history: ['private'], unknown: 'private', api_key: 'private' };
   const config = normalizeBackupConfig(source);
-  for (const key of ['key', 'assistantInput', 'assistantDraft', 'assistantHistory', 'history', 'unknown', 'api_key']) assert.ok(!Object.hasOwn(config, key));
+  for (const key of ['readerSettings', 'key', 'assistantInput', 'assistantDraft', 'assistantHistory', 'history', 'unknown', 'api_key']) assert.ok(!Object.hasOwn(config, key));
 });
 test('local component token follows encrypted credential slots and is omitted from ordinary settings', async () => {
   const keyRef = 'browser:44444444-4444-4444-8444-444444444444';

@@ -14,7 +14,6 @@ import { quickCSS, quickTheme, quickButton, appendImageTools, editChatPrompt, co
 import { renderGenerationTransition, transitionCSS } from './ui/generation-transition.js';
 import { generationTransitionState } from './generation-transition.js';
 import { apiError } from './extension-api.js';
-import { createChatReader } from './chat-reader.js';
 import { canRecoverGeneration, unusableGenerationResponse, taskCapacityIssue } from './generation-recovery.js';
 import { createChatRenderQueue } from './chat-render-queue.js';
 import { branchParent, createChatAncestry, indexBranchImages } from './chat-branch.js';
@@ -62,17 +61,6 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     notice('聊天任务存储不可用，请检查浏览器存储权限');
   });
   const syncRecords = createChatSync((chatKey) => store.sync(chatKey));
-  const reader = createChatReader({
-    getContext, settings, isBusy: isGenerating,
-    load: async (key, context) => {
-      await ready;
-      if (!store) return { records: [], images: [], warnings: ['图片存储不可用，只能读取正文'] };
-      const ancestors = await chatAncestry(context);
-      return { ...await store.readerData(key, { ancestors }), ancestors };
-    },
-    image: async (id, location) => store?.image(id, location),
-    preview: (row) => row?.thumbnailURL || (row?.thumbnail instanceof Blob ? URL.createObjectURL(row.thumbnail) : ''),
-  });
 
   const isCurrent = (entry) => bindingIsCurrent(entry, getContext(), settings());
   function isGenerating() {
@@ -127,7 +115,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
         try {
           const ancestors = await chatAncestry(context);
           if (branchImages !== state || destroyed) return;
-          const data = await store.readerData(null, { ancestors, refresh: false });
+          const data = await store.branchData(ancestors);
           state.lookup = indexBranchImages(data, ancestors);
           state.passages = new Map();
           for (const { chatBinding } of data.images) rememberPassage(state.passages, chatBinding);
@@ -1036,7 +1024,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
   for (const key of ['CHAT_CHANGED', 'CHAT_LOADED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED',
     'MESSAGE_DELETED', 'MORE_MESSAGES_LOADED', 'CHARACTER_MESSAGE_RENDERED',
     'MESSAGE_SWIPE_DELETED']) on(key, scheduledRender);
-  for (const key of ['CHAT_CHANGED', 'CHAT_LOADED']) on(key, () => { passageToolbar.hide(); reader.reset(); });
+  for (const key of ['CHAT_CHANGED', 'CHAT_LOADED']) on(key, () => { passageToolbar.hide(); });
   const chat = document.getElementById('chat');
   function observeChat() {
     if (chat && !destroyed) observer?.observe(chat, { childList: true, characterData: true, subtree: true });
@@ -1074,7 +1062,6 @@ export function createChatLink({ account, getContext, settings, send, open, noti
   document.addEventListener('visibilitychange', resume);
   return {
     receive,
-    read: (action, data, signal) => reader.receive(action, data, signal),
     async prepareExternal({ chat, taskId, storageLocation }) {
       await ready;
       const context = getContext(), options = settings();
@@ -1109,7 +1096,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('online', resume);
       document.removeEventListener('visibilitychange', resume);
-      passageToolbar.destroy(); reader.destroy();
+      passageToolbar.destroy();
       dialogSession?.controller.abort();
       channel?.close(); store?.close();
       for (const [type, handler] of listeners) context.eventSource.removeListener(type, handler);

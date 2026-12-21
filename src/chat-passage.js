@@ -29,15 +29,6 @@ export function passageLocation(rows, anchor) {
   return matches.find((row) => row.number === Number(match[1])) || (matches.length === 1 ? matches[0] : null);
 }
 
-export function passageReaderEnd(body, anchor) {
-  const rows = [];
-  for (const line of body.matchAll(/[^\r\n]+/g)) {
-    const text = line[0].replace(/[*_~`]/g, '').trim();
-    if (text) rows.push({ number: rows.length + 1, text, end: line.index + line[0].length });
-  }
-  return passageLocation(rows, anchor)?.end ?? body.length;
-}
-
 export function rememberPassage(index, binding) {
   if (!isPassage(binding) || !/^[a-f0-9]{64}$/.test(binding.branch)) return;
   if (!index.has(binding.branch)) index.set(binding.branch, new Set());

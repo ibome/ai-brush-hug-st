@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.27&build=20261220-preset-key-save-r1",
+  "js": "dist/index.js?ver=0.26.28&build=20261221-user-answers-r1",
   "author": "小波",
-  "version": "0.26.27",
+  "version": "0.26.28",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

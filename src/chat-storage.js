@@ -159,33 +159,24 @@ export async function openChatStore(account, { mode = () => 'browser', request: 
   };
   return {
     passages,
-    async readerData(chatKey, { ancestors = [], refresh = true } = {}) {
-      if (refresh) invalidateImages();
-      const keys = new Set([chatKey, ...ancestors].filter(Boolean));
-      if (!keys.size) return { records: [], images: [], warnings: [] };
+    async branchData(ancestors) {
+      const keys = new Set(ancestors.filter(Boolean));
+      const records = [], images = [];
+      if (!keys.size) return { records, images };
+      // Resolve each location independently so an unavailable store cannot hide the other one's branch images.
       const serverRecords = async () => {
-        const batches = await Promise.allSettled([...keys].map((key) => serverRequest('chat/list', { chatKey: key })));
-        return [batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : []),
-          batches.some((batch) => batch.status === 'rejected')];
+        const requests = [...keys].map(async (chatKey) => serverRequest('chat/list', { chatKey }));
+        return (await Promise.allSettled(requests)).flatMap((result) => result.status === 'fulfilled' ? result.value : []);
       };
-      const results = await Promise.allSettled([
-        Promise.all([requestResult(db.transaction('meta', 'readonly').objectStore('meta').getAll()).then((rows) => [rows, false]), imageRows('browser')]),
-        serverRequest ? Promise.all([serverRecords(), imageRows('server')]) : Promise.resolve([[[], false], []]),
-      ]);
-      const records = [], images = [], warnings = [];
-      results.forEach((result, index) => {
-        const location = index === 0 ? 'browser' : 'server';
-        const warning = `${index === 0 ? '浏览器' : '酒馆服务器'}图片记录暂时无法读取，部分配图可能缺失`;
-        if (result.status !== 'fulfilled') {
-          warnings.push(warning);
-          return;
-        }
-        const [[saved, incomplete], rows] = result.value;
-        if (incomplete) warnings.push(warning);
-        records.push(...saved.filter((row) => keys.has(row.binding?.chatKey)).map((row) => ({ ...row, storageLocation: location })));
-        images.push(...rows.filter((row) => keys.has(row.chatBinding?.chatKey)).map((row) => ({ ...row, storageLocation: location })));
-      });
-      return { records, images, warnings };
+      const load = async (location) => {
+        const source = location === 'server' ? serverRecords()
+          : requestResult(db.transaction('meta', 'readonly').objectStore('meta').getAll());
+        const [saved, rows] = await Promise.all([source, imageRows(location)]);
+        for (const row of saved) if (keys.has(row.binding?.chatKey)) records.push({ ...row, storageLocation: location });
+        for (const row of rows) if (keys.has(row.chatBinding?.chatKey)) images.push({ ...row, storageLocation: location });
+      };
+      await Promise.allSettled([load('browser'), serverRequest && load('server')]);
+      return { records, images };
     },
     async sync(chatKey) {
       const started = writeClock;

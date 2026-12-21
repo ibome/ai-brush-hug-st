@@ -35,13 +35,12 @@ import { normalizeLocalTools } from '../local-tools.js';
 import { ReleasePanel } from './release-panel.js';
 import { NetworkDiagnosticPanel } from './network-diagnostics.js';
 import { DebugToolsPanel } from './debug-tools.js';
-import { ReaderPanel } from './reader.js';
+import { AnswersPanel } from './answers.js';
 import { ComicPanel } from './comic.js';
 import { normalizeComicLibrary, validateComicLibrary, saveComicProject, comicStoryboardMessages, parseComicStoryboard,
   comicPanelSnapshot, comicPanelBusy, reconcileComicJobs, comicAssistantOptions, comicPlanPromptPreview } from '../comic.js';
 import { comicGenerationSignature } from '../comic-workspace.js';
 import { comicPanelRewriteMessages, parseComicPanelRewrite } from '../comic-editing.js';
-import { normalizeReaderSettings } from '../chat-reader.js';
 import { recentGenerationFailures } from '../debug-errors.js';
 import '../styles/network-diagnostics.css';
 import { ReferenceAssets, normalizeReferenceImage, assetBase64 } from '../reference-assets.js';
@@ -227,7 +226,8 @@ state.promptProcessing = normalizePromptProcessing(state.promptProcessing);
 state.workbench = normalizeWorkbench(state.workbench);
 state.drawingReviews = normalizeReviews(state.drawingReviews);
 state.vibeLibrary = normalizeVibeLibrary(state.vibeLibrary);
-state.readerSettings = normalizeReaderSettings(state.readerSettings);
+delete state.readerSettings;
+if (state.page === 'reader') state.page = 'answers';
 state.comicLibrary = normalizeComicLibrary(state.comicLibrary);
 state.localTools = normalizeLocalTools(state.localTools);
 if (!state.assistantDefaultsVersion) {
@@ -882,17 +882,7 @@ const settingsResetPanel = new SettingsResetPanel({
   },
 });
 
-const readerPanel = new ReaderPanel({
-  chat: currentChat,
-  settings: () => state.readerSettings,
-  update: (value) => { state.readerSettings = value; pendingSave.schedule(); },
-  request: (action, value, signal) => assistantHostRequest(action, value, { signal, timeout: 300 }),
-  palette: () => {
-    const css = getComputedStyle(document.documentElement);
-    return Object.fromEntries(['bg', 'text', 'muted', 'border', 'accent'].map((key) => [key, css.getPropertyValue(`--${key}`).trim()]));
-  },
-  save: saveBlob,
-});
+const answersPanel = new AnswersPanel();
 
 let preparedComicGeneration = null;
 function comicGenerationIdentity() {
@@ -1085,7 +1075,7 @@ function decoratePageHeading() {
   if (!title) return;
   const pose = state.page === 'generate'
     ? runtimeState === 'ready' ? 'thinking' : statusPose()
-    : ({ settings: 'eating', connection: 'thinking', characters: ({ gemini: 'heart', gpt: 'shy', doubao: 'shy' })[state.characterTheme] || 'excited', styles: ({ kimi: 'music', grok: 'mischievous' })[state.characterTheme] || 'excited', gallery: 'excited' })[state.page] || 'eating';
+    : ({ settings: 'eating', connection: 'thinking', answers: 'thinking', characters: ({ gemini: 'heart', gpt: 'shy', doubao: 'shy' })[state.characterTheme] || 'excited', styles: ({ kimi: 'music', grok: 'mischievous' })[state.characterTheme] || 'excited', gallery: 'excited' })[state.page] || 'eating';
   const group = document.createElement('div');
   group.className = 'heading-title';
   title.replaceWith(group);
@@ -2362,7 +2352,7 @@ function replaceStatusHTML(selector, html, outer = false) {
 
 function refreshBackgroundStatus() {
   if (!host || !config || rendering) return;
-  // Polling and result synchronization never rebuild a settings form or reading view.
+  // Polling and result synchronization never rebuild a settings form or the open answer.
   refreshGenerationStatus();
   if (state.page === 'assistant') refreshAssistantStatus();
   if (state.page === 'comic') comicPanel.refreshStatus();
@@ -3301,7 +3291,7 @@ function renderConsole() {
       repairs: renderFailureActions(assistantFailureActions()),
       prompts: taskPromptPanel.entry(), schemes: assistantSchemePanel.html(), diagnostics: assistantDiagnosticPanel.html(), lint: assistantLintPanel.html(),
       history: assistantHistoryPanel.html(), recovery: assistantRecoveryPanel.html(), context: assistantContextPanel.html(),
-      scene: assistantScenePanel.html(), compatibility: renderAssistantCompatibility(state, assistantUI), budget: renderAssistantBudget(assistantUI.budget) }), comic: () => comicPanel.html(), reader: () => readerPanel.html(), generate: renderGenerate, batch: () => workbenchPanel.html() + renderTasks(), connection: renderConnection, characters: renderCharacters, styles: renderStyles, tags: () => tagPanel.html(), processing: () => promptProcessingPanel.html(), gallery: renderGallery, components: () => componentsPanel.html(), debug: () => debugToolsPanel.html(), changelog: () => changelogPanel.html() }[state.page] || (() => renderSettings(state, backupPanel.html()));
+      scene: assistantScenePanel.html(), compatibility: renderAssistantCompatibility(state, assistantUI), budget: renderAssistantBudget(assistantUI.budget) }), comic: () => comicPanel.html(), answers: () => answersPanel.html(), generate: renderGenerate, batch: () => workbenchPanel.html() + renderTasks(), connection: renderConnection, characters: renderCharacters, styles: renderStyles, tags: () => tagPanel.html(), processing: () => promptProcessingPanel.html(), gallery: renderGallery, components: () => componentsPanel.html(), debug: () => debugToolsPanel.html(), changelog: () => changelogPanel.html() }[state.page] || (() => renderSettings(state, backupPanel.html()));
   const navigationPage = state.page === 'batch' ? 'generate' : state.page;
   const setupPage = ['settings', 'connection', 'generate', 'assistant', 'comic'].includes(state.page);
   const sessionName = isInstalled() ? esc(currentChat().name) : '林间的旅人';
@@ -3364,7 +3354,7 @@ function render(force = false) {
     refreshAssistantStatus();
     return;
   }
-  if (!force && samePage && state.page === 'reader' && config.surface === 'console') return;
+  if (!force && samePage && state.page === 'answers' && config.surface === 'console') return;
   if (!force && samePage && state.page === 'comic' && config.surface === 'console') {
     comicPanel.refreshStatus(); return;
   }
@@ -3463,7 +3453,7 @@ function render(force = false) {
   componentsPanel.bind(host);
   debugToolsPanel.bind(host);
   promptProcessingPanel.bind(host);
-  readerPanel.bind(host);
+  answersPanel.bind(host);
   comicPanel.bind(host);
   assistantPresetPanel.bind(host);
   assistantWorkflowPanel.bind(host);
@@ -3507,7 +3497,6 @@ export function applyConfig(next) {
 }
 
 export function showSettings() {
-  if (state.page === 'reader') readerPanel.leave();
   if (state.page === 'comic') comicPanel.leave();
   const changedSurface = config.surface !== 'console';
   config = { ...config, surface: 'console' };
@@ -3535,8 +3524,7 @@ export function showPage(page) {
     host?.querySelector('[data-release-fold]')?.scrollIntoView({ block: 'start' });
     return;
   }
-  if (!['settings', 'generate', 'batch', 'gallery', 'assistant', 'comic', 'reader', 'characters', 'styles', 'tags', 'processing', 'connection', 'components', 'debug', 'changelog'].includes(page)) return;
-  if (state.page === 'reader' && page !== 'reader') readerPanel.leave();
+  if (!['settings', 'generate', 'batch', 'gallery', 'assistant', 'comic', 'answers', 'characters', 'styles', 'tags', 'processing', 'connection', 'components', 'debug', 'changelog'].includes(page)) return;
   if (state.page === 'comic' && page !== 'comic') comicPanel.leave();
   if (page === 'changelog' && releasePanel.hasUpdate) releasePanel.open = true;
   state.page = page;
@@ -3559,7 +3547,6 @@ export function applyHostContext(chat) {
   const changed = currentChat().key !== chat?.key;
   window.__LINGHUASHI_ENV__.chat = chat;
   if (changed) {
-    readerPanel.reset();
     assistantContextPanel.reset();
     assistantWorkflowPanel.resetState();
     profileAI.invalidate();

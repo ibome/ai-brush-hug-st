@@ -84,7 +84,7 @@ async function start() {
     getHeaders: () => getContext()?.getRequestHeaders?.(), isBusy: () => textGenerating,
     nativeUpdates: hostInfo.kind === 'tauritavern' });
   const assistantHost = createAssistantHost({ getContext, settings: () => ui.assistant,
-    post, isBusy: () => textGenerating, reader: (action, data, signal) => chatLink.read(action, data, signal) });
+    post, isBusy: () => textGenerating });
   const replyPrompt = createChatReplyPrompt(getContext, () => ui);
   const textStarted = (type, options, dryRun) => {
     replyPrompt.start(type, options, dryRun);
@@ -284,7 +284,7 @@ async function start() {
 
   function open(page) {
     if (destroyed) return;
-    if (['settings', 'updates', 'generate', 'batch', 'gallery', 'reader', 'assistant', 'characters', 'styles', 'tags', 'connection', 'components', 'debug', 'changelog'].includes(page)) requestedPage = page;
+    if (['settings', 'updates', 'generate', 'batch', 'gallery', 'answers', 'assistant', 'characters', 'styles', 'tags', 'connection', 'components', 'debug', 'changelog'].includes(page)) requestedPage = page;
     floatingMenu.close();
     previousFocus = shadow.activeElement || document.activeElement;
     backdrop.hidden = false;

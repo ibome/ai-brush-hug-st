@@ -1,6 +1,10 @@
 # 常见问题
 
-[返回教程目录](../README.md)
+[返回教程目录](../README.md) · [用户解答](https://github.com/ibome/ai-brush-hug-st/blob/codex/user-answers/README.md)
+
+## 关联角色卡后，怎样让同一人物的发色和衣服保持一致？
+
+在「角色档案」填写固定外貌标签，锁定外貌和所选服装，再到「生图工坊」预览。打开灵画师侧边栏「用户解答」搜索「发色」，或直接阅读[操作示例与人物参考设置](https://github.com/ibome/ai-brush-hug-st/blob/codex/user-answers/README.md)。
 
 ## 测试连接成功，为什么仍然无法生图？
 
