@@ -83,7 +83,8 @@ import { editCharacterParticipant, selectCharacterParticipant, arrangeCharacterS
 import { prepareMultiCharacterPrompt, prepareChatMultiCharacterPrompt } from '../multi-character-prompt.js';
 import { normalizePromptProcessing, validatePromptProcessing } from '../prompt-triggers.js';
 import { PromptProcessingPanel } from './prompt-processing.js';
-import { renderCharacters as renderCharacterPage, renderCharacterSelection, refreshOutfitDraftFeedback } from './characters.js';
+import { renderCharacters as renderCharacterPage, renderCharacterSelection, refreshOutfitDraftFeedback,
+  currentProfileCard, profileCardChoices, profileCardHint } from './characters.js';
 import { creationRevision, previewCreation, prepareCreation } from '../creation-workflow.js';
 import { renderCreationModes, renderCreationPreview } from './creation-workflow.js';
 import { OutfitDraftSessions, pendingOutfitDrafts, prepareOutfitDrafts } from '../outfit-drafts.js';
@@ -634,7 +635,7 @@ const profileAI = new ProfileAIPanel({
   settings: () => normalizeAssistant(state.assistant),
   chatKey: () => currentChat().key || '',
   directory: () => assistantHostRequest('characters', {}, { timeout: 20 }),
-  readSources: (avatars, signal) => assistantHostRequest('profile-sources', { avatars }, { signal, timeout: 20 }),
+  readSources: (avatars, signal, extras) => assistantHostRequest('profile-sources', { avatars, extras }, { signal, timeout: 20 }),
   generate: async (messages, signal, parse) => {
     if (assistantUI.busy || imageEditorUI?.busy) throw new Error('文字助手正在处理其他任务，请稍后重试');
     await saveAssistantKey(); signal.throwIfAborted();
@@ -3003,6 +3004,8 @@ function renderCharacters() {
 }
 
 function loadProfileDraft(profileId = profileUI.draft?.id) {
+  profileUI.cardQuery = '';
+  profileUI.autoName = false;
   const profiles = profileUI.scope === 'chat' ? effectiveProfiles(state.characterProfiles, currentChat().key) : state.characterProfiles.profiles;
   profileUI.draft = structuredClone(profiles.find((item) => item.id === profileId) || profiles[0] || null);
   profileUI.dirty = false; profileUI.error = ''; profileUI.chatKey = currentChat().key || '';
@@ -3024,17 +3027,50 @@ function useLiveCharacterScene() {
 }
 
 async function refreshProfileCards() {
-  if (profileUI.busy) return;
+  const request = Symbol();
+  profileUI.cardsRequest = request;
   profileUI.busy = true; profileUI.error = '';
   try {
     const data = await assistantHostRequest('characters', {}, { timeout: 20 });
+    if (profileUI.cardsRequest !== request || (data?.chatKey || '') !== (currentChat().key || '')) return;
     if (!Array.isArray(data?.characters) || data.characters.some((row) => !row
       || typeof row.avatar !== 'string' || typeof row.name !== 'string')) {
       throw new Error('酒馆返回的角色列表格式不完整，已有列表已保留，请重新读取');
     }
     profileUI.characters = data.characters.slice(0, 1000);
-  } catch (error) { profileUI.error = error.message; }
-  finally { profileUI.busy = false; render(); }
+  } catch (error) { if (profileUI.cardsRequest === request) profileUI.error = error.message; }
+  finally {
+    if (profileUI.cardsRequest === request) {
+      profileUI.busy = false;
+      if (host.querySelector('[data-profile-card-search]')) updateCardPicker();
+      render();
+    }
+  }
+}
+
+function updateCardPicker() {
+  const select = host.querySelector('select[data-profile-field="avatar"]');
+  if (!select || !profileUI.draft) return;
+  select.innerHTML = profileCardChoices(profileUI, currentChat());
+  host.querySelector('[data-card-hint]').textContent = profileCardHint(profileUI, currentChat());
+}
+
+function bindDraftCard(avatar) {
+  const draft = profileUI.draft;
+  draft.avatar = avatar;
+  if (profileUI.autoName && avatar) {
+    const card = profileUI.characters.find(row => row.avatar === avatar) || currentProfileCard(currentChat(), []);
+    if (card?.avatar === avatar && card.name) {
+      draft.name = card.name;
+      host.querySelector('[data-profile-field="name"]').value = draft.name;
+      const title = host.querySelector('[data-profile-title]');
+      if (title) title.textContent = draft.name;
+    }
+  }
+  profileUI.dirty = true;
+  profileUI.cardQuery = '';
+  host.querySelector('[data-profile-card-search]').value = '';
+  updateCardPicker();
 }
 
 function refreshTemporaryScene(replaceOutfits = []) {
@@ -3418,9 +3454,22 @@ function applyTokens() {
   if (window.parent !== window) postWindowMessage(window.parent, { type: 'draw-lab:appearance', characterTheme: appearance.id });
 }
 
+let navPress = null, pendingNavRender = false;
+function finishNavPress() {
+  navPress = null;
+  if (!pendingNavRender) return;
+  pendingNavRender = false;
+  // Wait for click after pointerup. A page change already performs its own render.
+  const before = host?.querySelector('.plugin-nav');
+  setTimeout(() => {
+    if (before?.isConnected && !navPress) render();
+  }, 0);
+}
+
 function render(force = false) {
   if (!config || rendering) return;
   const samePage = host.dataset.renderedPage === state.page && host.dataset.renderedSurface === config.surface;
+  if (!force && samePage && navPress !== null) { pendingNavRender = true; return; }
   const editing = document.activeElement;
   if (!force && samePage && host.contains(editing)
     && (editing?.matches('textarea, input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="search"], input[type="number"], input[type="email"], [contenteditable="true"]')
@@ -3468,7 +3517,7 @@ function render(force = false) {
   if (!force && host.dataset.renderedPage === 'batch' && state.page === 'batch'
     && editing?.closest('[data-batch-root]')) return;
   if (!force && host.dataset.renderedPage === state.page && ['characters', 'assistant'].includes(state.page)
-    && editing?.matches('input[data-profile-field], textarea[data-profile-field], [data-profile-outfit], input[data-participant-field], [data-assistant-character]')
+    && editing?.matches('input[data-profile-field], textarea[data-profile-field], [data-profile-card-search], [data-profile-outfit], input[data-participant-field], [data-assistant-character]')
     && !['checkbox', 'select-one'].includes(editing.type)) return;
   rendering = true;
   try {
@@ -5091,6 +5140,13 @@ async function downloadImage(imageId) {
 
 export function mountPlugin(root, next) {
   host = root;
+  host.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.target.closest('.plugin-nav [data-page]')) navPress = event.pointerId;
+  }, true);
+  for (const name of ['pointerup', 'pointercancel']) {
+    window.addEventListener(name, event => { if (navPress === event.pointerId) finishNavPress(); }, true);
+  }
+  window.addEventListener('blur', finishNavPress);
   config = next;
   runtimeState = next.state;
   persist();
@@ -5569,13 +5625,22 @@ export function mountPlugin(root, next) {
         state.page = 'generate'; persist(); render();
         if (window.parent !== window) postWindowMessage(window.parent, { type: 'draw-lab:surface', surface: 'console' });
         break;
-      case 'new-character':
+      case 'new-character': {
         if (!await discardProfileChanges()) break;
+        const chat = currentChat(), card = currentProfileCard(chat, profileUI.characters);
         profileUI.scope = 'global';
-        profileUI.draft = normalizeProfile({ id: randomUUID(), name: '新角色' });
-        profileUI.chatKey = currentChat().key || '';
+        profileUI.cardQuery = '';
+        profileUI.autoName = true;
+        profileUI.draft = normalizeProfile({ id: randomUUID(), name: card?.name || '新角色', avatar: card?.avatar || '' });
+        profileUI.chatKey = chat.key || '';
         state.page = 'characters';
         profileUI.dirty = true; profileUI.error = ''; render(); host.querySelector('[data-profile-field="name"]')?.focus(); break;
+      }
+      case 'profile-use-current': {
+        const card = currentProfileCard(currentChat(), profileUI.characters);
+        if (!card || !profileUI.draft) break;
+        bindDraftCard(card.avatar); break;
+      }
       case 'profiles-open': showPage('characters'); break;
       case 'profile-reference-upload': host.querySelector('[data-profile-reference-file]')?.click(); break;
       case 'profile-reference-remove':
@@ -5668,8 +5733,13 @@ export function mountPlugin(root, next) {
       replaceStatusHTML('.artist-directory', renderArtistDirectory(state, artistUI));
       return;
     }
+    if (event.target.hasAttribute('data-profile-card-search')) {
+      profileUI.cardQuery = event.target.value;
+      updateCardPicker(); return;
+    }
     if (event.target.dataset.profileField && profileUI.draft) {
       if (event.target.type === 'checkbox' || event.target.tagName === 'SELECT') return;
+      if (event.target.dataset.profileField === 'name') profileUI.autoName = false;
       profileUI.draft[event.target.dataset.profileField] = event.target.value;
       profileUI.dirty = true; return;
     }
@@ -5911,6 +5981,7 @@ export function mountPlugin(root, next) {
     if (event.target.dataset.profileField && profileUI.draft) {
       const key = event.target.dataset.profileField;
       if (event.target.type === 'checkbox' || event.target.tagName === 'SELECT') {
+        if (key === 'avatar') { bindDraftCard(event.target.value); return; }
         profileUI.draft[key] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
         profileUI.dirty = true;
       }

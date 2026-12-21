@@ -25,7 +25,7 @@ function answerHTML(row, open) {
         if (block.kind === 'step') return `<div class="answer-step"><span>${block.number}</span><p>${inline(block.text)}</p></div>`;
         return `<p>${inline(block.text)}</p>`;
       }).join('')}
-      ${row.id === '001' ? `<div class="answer-shortcuts">
+      ${['001', '002'].includes(row.id) ? `<div class="answer-shortcuts">
         <button type="button" class="ui-button primary" data-page="characters">${icon('users-round')}打开角色档案</button>
         <button type="button" class="ui-button secondary" data-page="generate">${icon('wand-sparkles')}进入生图工坊</button>
       </div>` : ''}

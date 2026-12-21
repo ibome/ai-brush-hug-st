@@ -95,11 +95,32 @@ export function renderCharacterSelection(state, chat, { compact = false, frozen 
   </section>`;
 }
 
+export function currentProfileCard(chat, cards) {
+  if (!chat?.key || chat.group || chat.avatars?.length !== 1 || !chat.avatars[0]) return null;
+  const avatar = chat.avatars[0], matches = cards.filter(item => item.avatar === avatar);
+  if (matches.length > 1) return null;
+  return matches[0] || { avatar, name: chat.name && chat.name !== '未打开聊天' ? chat.name : avatar };
+}
+
+export function profileCardChoices(ui, chat) {
+  const query = (ui.cardQuery || '').trim().toLocaleLowerCase();
+  const selected = ui.draft?.avatar;
+  const current = new Set(chat?.avatars || []);
+  const cards = [...ui.characters];
+  if (selected && !cards.some(row => row.avatar === selected)) cards.push({ avatar: selected, name: '已关联角色卡' });
+  const matches = cards.filter(row => `${row.name} ${row.avatar}`.toLocaleLowerCase().includes(query));
+  const label = row => `${current.has(row.avatar) ? '当前 · ' : ''}${row.name}（${row.avatar}）`;
+  const option = row => `<option value="${esc(row.avatar)}" ${row.avatar === selected ? 'selected' : ''}>${esc(label(row))}</option>`;
+  const pinned = selected && !matches.some(row => row.avatar === selected) ? cards.find(row => row.avatar === selected) : null;
+  return `<option value="">不关联</option>${pinned ? option(pinned) : ''}${matches.map(option).join('')}`;
+}
+
 export function renderCharacters(state, ui, chat) {
   const db = state.characterProfiles, draft = ui.draft;
   const profiles = ui.scope === 'chat' ? effectiveProfiles(db, chat?.key) : db.profiles;
   const overridden = db.chats.find((item) => item.chatKey === chat?.key)?.overrides.some((item) => item.id === draft?.id);
   const options = [...ui.characters];
+  const current = currentProfileCard(chat, options);
   if (draft?.avatar && !options.some((item) => item.avatar === draft.avatar)) options.push({ avatar: draft.avatar, name: '已关联角色卡' });
   return `<div class="page-heading"><div><h1>多角色档案</h1><p>${profiles.length} 个档案${ui.dirty ? ' · 有未保存的修改' : ''}</p></div>
     <div class="assistant-actions">${command('profile-ai-open', 'wand-sparkles', 'AI 创建档案', false, true)}
@@ -123,11 +144,20 @@ export function renderCharacters(state, ui, chat) {
       }).join('') || '<p class="assistant-context">暂无角色档案</p>'}</aside>
       <section class="character-editor" aria-label="角色档案编辑">
         ${draft ? `
-          <div class="settings-band-heading"><h2>${icon('user-round')}${esc(draft.name)}</h2><span class="settings-label">${ui.scope === 'chat' ? overridden ? '聊天覆盖' : '继承全局' : '全局'}</span></div>
+          <div class="settings-band-heading"><h2>${icon('user-round')}<span data-profile-title>${esc(draft.name)}</span></h2><span class="settings-label">${ui.scope === 'chat' ? overridden ? '聊天覆盖' : '继承全局' : '全局'}</span></div>
           <div class="character-form-grid">
             ${input('name', '档案名称', draft.name, 120)}
             ${input('aliases', '人物别名（用 | 分隔）', Array.isArray(draft.aliases) ? draft.aliases.join(' | ') : draft.aliases || '', 2500)}
-            ${field('关联酒馆角色卡', `<select data-profile-field="avatar" aria-label="关联酒馆角色卡"><option value="">不关联</option>${options.map((item) => `<option value="${esc(item.avatar)}" ${draft.avatar === item.avatar ? 'selected' : ''}>${esc(item.name)}${item.current ? ' · 当前' : ''}</option>`).join('')}</select>`)}
+          </div>
+          <div class="profile-card-picker">
+            <div class="character-form-grid">
+              ${field('搜索角色卡', `<input type="search" aria-label="搜索关联角色卡" data-profile-card-search maxlength="120" placeholder="输入名称或文件名" value="${esc(ui.cardQuery || '')}" />`)}
+              ${field('关联酒馆角色卡', `<select data-profile-field="avatar" aria-label="关联酒馆角色卡">${profileCardChoices(ui, chat)}</select>`)}
+            </div>
+            <div class="assistant-actions">
+              ${current ? command('profile-use-current', 'user-round-check', '关联当前角色') : ''}
+              <span class="assistant-context" data-card-hint role="status">${esc(profileCardHint(ui, chat))}</span>
+            </div>
           </div>
           ${toggle('enabled', '启用此档案', draft.enabled)}
           <div class="character-form-grid">${input('hair', '头发', draft.hair)}${input('eyes', '眼睛', draft.eyes)}${input('body', '体型', draft.body)}${input('features', '辨识特征', draft.features, 1600)}</div>
@@ -159,4 +189,16 @@ export function renderCharacters(state, ui, chat) {
       </section>
     </div>
     ${renderCharacterSelection(state, chat, { frozen: Boolean(state.characterSceneOverride), outfitDrafts: ui.outfitDrafts, manage: false })}`;
+}
+
+export function profileCardHint(ui, chat) {
+  const query = (ui.cardQuery || '').trim().toLocaleLowerCase();
+  if (query) {
+    const count = ui.characters.filter(row => `${row.name} ${row.avatar}`.toLocaleLowerCase().includes(query)).length;
+    return count ? `找到 ${count} 张，请在「关联酒馆角色卡」选择。搜索不会更改已选卡。` : '没有匹配角色卡，原选择已保留。';
+  }
+  if (ui.busy) return '正在读取角色卡…';
+  if (chat?.group || chat?.avatars?.length > 1) return '群聊成员排在前面，请手动选择要关联的人物。';
+  if (ui.draft?.avatar && chat?.avatars?.includes(ui.draft.avatar)) return '已选当前角色卡。只想独立使用时选「不关联」。';
+  return '关联后可在其他聊天里自动匹配该角色。';
 }

@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.29&build=20261221-credential-rebind-r1",
+  "js": "dist/index.js?ver=0.26.30&build=20261221-profile-easy",
   "author": "小波",
-  "version": "0.26.29",
+  "version": "0.26.30",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

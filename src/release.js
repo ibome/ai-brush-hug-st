@@ -1,6 +1,6 @@
 export const RELEASE = Object.freeze({
-  version: '0.26.29',
-  build: '20261221-credential-rebind-r1',
+  version: '0.26.30',
+  build: '20261221-profile-easy',
   repository: 'ibome/ai-brush-hug-st',
   url: 'https://github.com/ibome/ai-brush-hug-st',
   storageProtocol: 2,

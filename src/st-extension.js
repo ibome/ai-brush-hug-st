@@ -101,7 +101,8 @@ async function start() {
     const count = Array.isArray(current?.chat) ? current.chat.length : 0;
     const group = current?.groupId ? current.groups?.find((item) => String(item.id) === String(current.groupId)) : null;
     return { name: count ? String(group?.name || current?.name2 || '当前聊天').slice(0, 120) : '未打开聊天', count,
-      key: chatIdentity(current), avatars: group ? group.members || [] : [current?.characters?.[current.characterId]?.avatar].filter(Boolean) };
+      key: chatIdentity(current), group: Boolean(current?.groupId),
+      avatars: group ? group.members || [] : [current?.characters?.[current.characterId]?.avatar].filter(Boolean) };
   }
 
   const host = document.createElement('div');

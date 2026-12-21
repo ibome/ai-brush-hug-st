@@ -20,6 +20,10 @@
 .character-editor textarea, .character-editor input, .character-editor select, .character-scene-row input, .character-scene-row select { width: 100%; min-width: 0; }
 .character-editor textarea { resize: vertical; }
 .character-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.profile-card-picker { min-width: 0; padding: 12px; background: var(--soft); border-radius: 10px; margin-bottom: 12px; }
+.profile-card-picker .assistant-actions { margin: 0; flex-wrap: wrap; gap: 8px; }
+.profile-card-picker .assistant-context { margin: 0; flex: 1 1 170px; }
+.profile-card-picker select, .profile-card-picker input { min-width: 0; width: 100%; text-overflow: ellipsis; }
 .character-editor .settings-band-heading { margin: 20px 0 12px; flex-wrap: wrap; }
 .character-editor .settings-band-heading:first-child { margin-top: 0; }
 .character-outfit { display: grid; grid-template-columns: minmax(90px, .7fr) minmax(0, 1.5fr) 32px; gap: 10px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }

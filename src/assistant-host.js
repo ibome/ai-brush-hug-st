@@ -15,22 +15,79 @@ const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit)
 
 export function characterDirectory(context) {
   const group = context.groupId ? context.groups?.find((item) => String(item.id) === String(context.groupId)) : null;
-  const current = group ? group.members || [] : [context.characters?.[context.characterId]?.avatar].filter(Boolean);
-  return { chatKey: chatIdentity(context), name: text(group?.name || context.name2, 120),
-    avatars: current, characters: (context.characters || []).filter((item) => typeof item.avatar === 'string')
+  const current = context.groupId ? group?.members || [] : [context.characters?.[context.characterId]?.avatar].filter(Boolean);
+  const cards = (context.characters || []).filter((item) => typeof item?.avatar === 'string' && item.avatar);
+  const members = new Set(current);
+  return { chatKey: chatIdentity(context), group: Boolean(context.groupId), name: text(group?.name || context.name2, 120),
+    avatars: current, characters: [...cards.filter(item => members.has(item.avatar)), ...cards.filter(item => !members.has(item.avatar))]
       .slice(0, 1000).map((item) => ({ avatar: text(item.avatar, 512),
-        name: text(item.data?.name || item.name || item.avatar, 120), current: current.includes(item.avatar) })) };
+        name: text(item.data?.name || item.name || item.avatar, 120), current: members.has(item.avatar) })) };
 }
 
-export async function profileCardSources(context, avatars) {
+async function profileSupplement(context, card, extras, signal) {
+  const data = card.data || card, parts = [];
+  const append = (label, raw, limit) => {
+    const content = typeof raw === 'string' ? raw.trim() : '';
+    if (content) parts.push(`【${label}${content.length > limit ? '，已截短' : ''}】\n${content.slice(0, limit)}`);
+  };
+  if (extras?.greeting === true) append('开场白', data.first_mes || card.first_mes, 2000);
+  if (extras?.world === true) {
+    // Only this card's explicitly attached book, never the global world or the full activated prompt.
+    const name = data.extensions?.world;
+    let book = data.character_book;
+    if (typeof name === 'string' && name.trim() && typeof context.loadWorldInfo === 'function') {
+      try { book = await context.loadWorldInfo(name); }
+      catch { throw new Error('无法读取这张卡关联的世界书，请取消勾选或改用「粘贴设定」'); }
+      if (!book?.entries) throw new Error('未找到这张卡关联的世界书，请检查绑定或取消勾选');
+    }
+    signal?.throwIfAborted();
+    const entries = [];
+    let size = 0;
+    for (const entry of Object.values(book?.entries || {})) {
+      if (entry?.disable || entry?.enabled === false || typeof entry?.content !== 'string' || !entry.content.trim()) continue;
+      entries.push(entry.content.trim());
+      size += entry.content.length;
+      if (size > 4000) break;
+    }
+    append('角色世界书', entries.join('\n'), 4000);
+  }
+  if (extras?.chat === true) {
+    if (!chatIdentity(context) || context.groupId || context.characters?.[context.characterId]?.avatar !== card.avatar) {
+      throw new Error('近期回复仅可用于当前单聊角色，请取消勾选或切回该角色');
+    }
+    const replies = [];
+    for (let i = (context.chat?.length || 0) - 1; i >= 0 && replies.length < 3; i--) {
+      const message = context.chat[i];
+      if (!eligibleMessage(message) || i === 0 || message.is_narrator || message.extra?.type === 'narrator'
+        || (message.original_avatar && message.original_avatar !== card.avatar) || !message.mes.trim()) continue;
+      replies.unshift(message.mes.trim().slice(0, 1000));
+    }
+    append('最近角色回复', replies.join('\n'), 3002);
+  }
+  return parts.join('\n\n');
+}
+
+export async function profileCardSources(context, avatars, extras = {}, signal) {
   if (!Array.isArray(avatars) || !avatars.length || avatars.length > 6
     || avatars.some((avatar) => typeof avatar !== 'string' || !avatar || avatar.length > 512)
     || new Set(avatars).size !== avatars.length) throw new Error('每次请选择 1 至 6 张不同角色卡');
+  const chatKey = chatIdentity(context);
   let total = 0;
   const sources = await Promise.all(avatars.map(async (avatar, index) => {
-    const matches = (context.characters || []).filter((card) => card.avatar === avatar);
-    if (matches.length !== 1) throw new Error('角色卡已删除或标识重复，请重新读取角色');
-    const card = matches[0], data = card.data || card;
+    const lookup = () => {
+      const matches = (context.characters || []).filter(card => card?.avatar === avatar);
+      if (matches.length !== 1) throw new Error('角色卡已删除或标识重复，请重新读取角色');
+      return matches[0];
+    };
+    let card = lookup();
+    if (card.shallow && typeof context.unshallowCharacter === 'function') {
+      try { await context.unshallowCharacter(context.characters.indexOf(card)); }
+      catch { throw new Error('角色卡详情暂时没有加载成功，请打开该卡后点「重新读取」'); }
+      signal?.throwIfAborted();
+      card = lookup();
+    }
+    if (card.shallow) throw new Error('酒馆只返回了角色卡摘要，请打开这张卡后重新读取，或用「粘贴设定」');
+    const data = card.data || card;
     const source = { id: `card-${index}`, avatar, name: text(data.name || card.name || avatar, 120) };
     for (const [key, limit] of [['description', 16000], ['personality', 4000], ['scenario', 4000]]) {
       const raw = data[key] || card[key] || '';
@@ -38,11 +95,16 @@ export async function profileCardSources(context, avatars) {
       source[key] = raw;
       total += raw.length;
     }
-    if (!source.description.trim() && !source.personality.trim() && !source.scenario.trim()) throw new Error(`${source.name} 的角色卡没有可读取的设定`);
+    const supplement = await profileSupplement(context, card, extras, signal);
+    if (supplement) { source.supplement = supplement; total += supplement.length; }
+    if (!source.description.trim() && !source.personality.trim() && !source.scenario.trim() && !supplement) {
+      throw new Error(`${source.name} 的角色卡没有可读取的设定。描述、性格、场景和已选资料均为空。请勾选开场白、角色世界书或改用「粘贴设定」。`);
+    }
     return { ...source, revision: await digest(JSON.stringify(source)) };
   }));
   if (total > 60000) throw new Error('角色资料总量过长，请减少一次选择的角色数量');
-  return { chatKey: chatIdentity(context), sources };
+  signal?.throwIfAborted();
+  return { chatKey, sources };
 }
 
 export async function findBoundMessage(context, binding) {
@@ -204,7 +266,8 @@ export function createAssistantHost({ getContext, settings, post, isBusy = () =>
       } else if (data.action === 'characters') {
         value = characterDirectory(getContext());
       } else if (data.action === 'profile-sources') {
-        value = await profileCardSources(getContext(), data.avatars);
+        value = await profileCardSources(getContext(), data.avatars, data.extras, controller.signal);
+        if (value.chatKey !== chatIdentity(getContext())) throw new Error('聊天已切换，请重新读取角色');
       } else if (data.action === 'models') {
         value = await textAccess.models({ refresh: data.refresh === true, signal: controller.signal });
       } else if (['relay-models', 'relay-text', 'relay-probe'].includes(data.action)) {

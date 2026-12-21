@@ -17,6 +17,16 @@
 .profile-ai-dialog textarea { resize: vertical; }
 .profile-ai-dialog input[type="checkbox"] { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
 .profile-ai-source-fields { margin-top: 16px !important; }
+.profile-ai-modes, .profile-proposed, .profile-extras { padding: 12px; background: var(--soft); border-radius: 10px; margin-bottom: 12px; font-size: 13px; line-height: 1.5; }
+.profile-ai-modes { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; align-items: center; gap: 12px; }
+.profile-ai-modes .ui-field, .profile-ai-modes p, .profile-extras p { margin: 0; }
+.profile-extras p, .profile-ai-modes p { font-size: 12px; color: var(--muted); }
+.profile-extras > div, .profile-selected, .profile-proposed { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.profile-extras label { display: flex; align-items: center; min-height: 34px; gap: 5px; cursor: pointer; }
+.profile-selected button { background: var(--soft); border: 1px solid var(--border); border-radius: 12px; color: var(--accent); padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.profile-selected button, .profile-ai-evidence { overflow-wrap: anywhere; max-width: 100%; }
+.profile-ai-dialog .profile-ai-card-toolbar .search-input { min-width: min(100%, 175px); }
+.profile-ai-dialog .profile-ai-card-toolbar input { min-width: 0; }
 .profile-ai-card-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
 .profile-ai-card-toolbar .search-input { flex: 1; min-width: 160px; }
 .profile-ai-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; max-height: 380px; overflow-y: auto; }
@@ -50,6 +60,8 @@
 .profile-ai-change > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
 .profile-ai-before { color: var(--muted); text-decoration: line-through; }
 @media (max-width: 700px) {
+  .profile-ai-modes { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .profile-ai-dialog .profile-ai-card-toolbar .search-input { flex-basis: 100%; }
   .profile-ai-dialog { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); }
   .profile-ai-dialog > header, .profile-ai-dialog > footer, .profile-ai-body { padding: 12px; }
   .profile-ai-preview { grid-template-columns: minmax(0, 1fr); gap: 16px; }
