@@ -58,7 +58,7 @@ test('account reset: an already running server reopens the vault on the first wr
   assert.notEqual(refs[0], oldRef);
   assert.equal(await page().read('novelai', refs[0]), 'new-fixture');
   assert.equal(await page().read('openai', refs[1]), 'second-fixture');
-  await assert.rejects(page().read('novelai', oldRef), { code: 'CREDENTIAL_MISSING' });
+  await assert.rejects(page().read('novelai', oldRef), { code: 'CREDENTIAL_ACCOUNT_MISSING' });
   assert.equal((await otherRequest('credential/read', { provider: 'novelai', id: otherRecord.id })).value, 'other-fixture');
   assert.equal(storage.data.size, 0);
   const metadata = path.join(user.directories.root, 'linghuashi');
@@ -75,10 +75,15 @@ test('re-entering the same key after reset must not reuse the missing record fro
   const current = page(), old = await current.write('novelai', 'same-fixture');
   await fs.rename(user.directories.root, path.join(dataRoot, 'retired'));
   await fs.mkdir(user.directories.userImages, { recursive: true });
-  const saved = await current.write('novelai', 'same-fixture', old);
+  const { ref: saved, replacedMissing } = await current.save('novelai', 'same-fixture', old);
+  assert.equal(replacedMissing, true);
   assert.notEqual(saved, old);
   assert.equal(await page().read('novelai', saved), 'same-fixture');
   assert.equal(await current.write('novelai', 'same-fixture', saved), saved);
+  const rotation = await current.save('novelai', 'replacement-fixture', saved);
+  assert.equal(rotation.replacedMissing, false);
+  assert.equal(await page().read('novelai', saved), 'same-fixture');
+  assert.equal(await page().read('novelai', rotation.ref), 'replacement-fixture');
 });
 
 test('account writes skip browser and native secrets, survive restart, and work on a fresh device', async (t) => {

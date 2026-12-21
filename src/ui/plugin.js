@@ -94,7 +94,7 @@ import { requestAssistantText } from '../prompt-assistant.js';
 import '../styles/characters.css';
 import '../styles/profile-ai.css';
 import { AUTO_BIND, CONNECTION_PROVIDERS, normalizeConnection, normalizeConnections, preparePresetConnection,
-  currentPreset, editConnectionLibrary, presetIdKey, presetListKey, verifyConnectionKey, resolvePresetConnection,
+  currentPreset, editConnectionLibrary, presetIdKey, presetListKey, verifyConnectionKey, resolvePresetConnection, repairCredentialBindings,
   saveConnectionProfile, deleteConnectionProfile, setCurrentConnection } from '../connections.js';
 import { emptyArtist, normalizeArtistLibrary, saveArtist, importArtistLibrary, applyArtist } from '../artist-library.js';
 import { renderArtists, renderArtistDirectory, renderArtistQuickPick } from './artists.js';
@@ -352,6 +352,7 @@ const processingPanel = new NovelAIProcessingPanel({
 });
 const credentialState = Object.fromEntries(CONNECTION_PROVIDERS.map((provider) => [provider, {
   dirty: false, revision: 0, timer: null, writing: Promise.resolve(), message: '', error: false, stage: '',
+  retry: '', pendingBinding: null, missingRef: '',
 }]));
 let presetBusy = false;
 const artistUI = { search: '', category: '', favoriteOnly: false, mode: 'replace', quality: false, negative: false,
@@ -1416,6 +1417,9 @@ export async function restoreCredentials() {
     const current = credentialState[provider], revision = ++current.revision;
     clearTimeout(current.timer);
     current.dirty = false;
+    current.retry = '';
+    current.pendingBinding = null;
+    current.missingRef = '';
     Object.assign(credentials[provider], { endpoint: saved.endpoint, auth: saved.auth || 'none' });
     if (provider === 'openai') {
       state.openaiEndpoint = saved.endpoint;
@@ -1430,7 +1434,7 @@ export async function restoreCredentials() {
     } catch (error) {
       if (current.revision !== revision) return;
       credentials[provider].key = '';
-      Object.assign(current, { message: credentialFailure(error, 'read').message, error: true, stage: 'read' });
+      setCredentialFailure(provider, credentialFailure(error, 'read'), 'read');
     }
   }));
   try {
@@ -1444,16 +1448,18 @@ export async function restoreCredentials() {
   await localToolsPanel.restore();
   await syncAssistantConnection();
   // Restoring a key must not trigger any provider requests.
-  if (state.provider === 'novelai' && !credentialState.novelai.dirty) {
-    const { key, endpoint } = credentials.novelai;
-    const route = resolveNovelAIService(key, endpoint);
-    resolvedService = route.kind === 'resolved' ? route : null;
-    connectionStatus = {
-      message: resolvedService ? `已选择${resolvedService.title}，尚未鉴权`
-        : route.kind === 'identify' ? '已读取秘钥，点击测试连接确认服务' : route.message,
-      tone: route.kind === 'error' ? 'error' : 'neutral',
-    };
-  }
+  if (state.provider === 'novelai' && !credentialState.novelai.dirty) showRestoredNovelAIStatus();
+}
+
+function showRestoredNovelAIStatus() {
+  const { key, endpoint } = credentials.novelai;
+  const route = resolveNovelAIService(key, endpoint);
+  resolvedService = route.kind === 'resolved' ? route : null;
+  connectionStatus = {
+    message: resolvedService ? `已选择${resolvedService.title}，尚未鉴权`
+      : route.kind === 'identify' ? '已读取秘钥，点击测试连接确认服务' : route.message,
+    tone: route.kind === 'error' ? 'error' : 'neutral',
+  };
 }
 
 function resetAssistantModels() {
@@ -2023,11 +2029,30 @@ function applyAssistantToParameters() {
   persist(); toast('助手提示词已载入当前生图参数');
 }
 
+function setCredentialFailure(provider, failure, stage) {
+  const current = credentialState[provider];
+  if (failure.code === 'CREDENTIAL_ACCOUNT_MISSING') current.missingRef = state.connections[provider].keyRef;
+  current.message = failure.message;
+  current.error = true;
+  current.stage = failure.code === 'CREDENTIAL_VERIFY' ? 'verify' : failure.code === 'CREDENTIAL_REQUIRED' ? 'missing' : stage;
+  const blocked = ['CREDENTIAL_ACCOUNT_MISSING', 'CREDENTIAL_MISSING', 'CREDENTIAL_REQUIRED',
+    'CREDENTIAL_ACCOUNT_SESSION', 'CREDENTIAL_INVALID', 'CREDENTIAL_DENIED'].includes(failure.code);
+  current.retry = blocked ? '' : (current.dirty || stage === 'write' ? 'write' : 'read');
+}
+
 function updateCredentialStatus() {
   const status = credentialState[state.provider];
   host?.querySelectorAll('[data-credential-status]').forEach((node) => {
+    const retry = status.error ? status.retry : '';
+    if (node.dataset.retry === retry && node.dataset.error === String(status.error)
+      && (node.firstChild?.textContent || '') === status.message) return;
     node.textContent = status.message;
     node.dataset.error = String(status.error);
+    node.dataset.retry = retry;
+    if (retry) {
+      node.insertAdjacentHTML('beforeend', button('refresh-cw', status.retry === 'read' ? '重试读取' : '重试保存', 'credential-retry', 'secondary'));
+      paintIcons(node);
+    }
   });
   if (host) {
     updateNovelAIDirty();
@@ -2050,23 +2075,32 @@ function updateCredentialStatus() {
   }
 }
 
-function saveConnection(provider, { verify = false } = {}) {
+function saveConnection(provider, { verify = false, readOnly = false } = {}) {
   const current = credentialState[provider];
   clearTimeout(current.timer);
   const operation = current.writing.then(async () => {
     syncConnection(provider);
     const key = credentials[provider].key;
-    const previousRef = state.connections[provider].keyRef;
+    const previous = { ...state.connections[provider] }, previousRef = previous.keyRef;
+    if (readOnly && (current.dirty || !previousRef)) return;
     const migrating = !current.dirty && previousRef.startsWith('browser:') && Boolean(key);
     if (!current.dirty && !migrating && !verify) { persist(); return; }
     const revision = current.revision;
-    const writing = current.dirty || migrating;
+    const writing = !readOnly && (current.dirty || migrating);
     current.message = writing ? '正在保存秘钥…' : '正在回读秘钥…';
     current.error = false; current.stage = 'pending';
     updateCredentialStatus();
-    let ref = previousRef, restored = '', stage = 'write';
+    let ref = previousRef, restored = '', stage = 'write', replacedMissing = false;
     try {
-      if (writing) ref = await credentialRequest('write', provider, { key, ref: previousRef });
+      const pending = current.pendingBinding;
+      if (writing && pending && pending.previousRef === previousRef) {
+        await verifyConnectionKey(provider, { ...previous, keyRef: pending.ref }, credentialRequest, key);
+        ({ ref, replacedMissing } = pending);
+      } else if (writing) {
+        if (previousRef.startsWith('account:')) {
+          ({ ref, replacedMissing } = await credentialRequest('save', provider, { key, ref: previousRef }));
+        } else ref = await credentialRequest('write', provider, { key, ref: previousRef });
+      }
       // All new records are verified inside the vault. An unchanged reference
       // still needs an uncached read, including a retry after a failed restore.
       if (verify && (!ref || ref === previousRef)) {
@@ -2077,8 +2111,8 @@ function saveConnection(provider, { verify = false } = {}) {
     catch (error) {
       const failure = credentialFailure(error, stage);
       if (current.revision === revision) {
-        current.message = failure.message; current.error = true;
-        current.stage = failure.code === 'CREDENTIAL_VERIFY' ? 'verify' : failure.code === 'CREDENTIAL_REQUIRED' ? 'missing' : stage;
+        if (failure.code === 'CREDENTIAL_ACCOUNT_MISSING') current.pendingBinding = null;
+        setCredentialFailure(provider, failure, stage);
         updateCredentialStatus();
       }
       throw credentialError(failure.code);
@@ -2091,15 +2125,40 @@ function saveConnection(provider, { verify = false } = {}) {
       credentials[provider].key = restored;
       if (state.provider === provider) host?.querySelectorAll('[data-transient="key"]').forEach((input) => { input.value = restored; });
     }
-    state.connections[provider].keyRef = ref;
-    persistMigratedCredential(provider, previousRef, ref);
-    current.dirty = false; current.stage = '';
+    let repaired = 0;
+    if (writing && ref !== previousRef && ref.startsWith('account:') && !previousRef.startsWith('browser:')) {
+      current.pendingBinding = { previousRef, ref, replacedMissing };
+      try {
+        repaired = await commitAccountBinding(provider, previous, current.pendingBinding);
+      } catch {
+        const failure = credentialError('CREDENTIAL_SYNC');
+        if (current.revision === revision) {
+          setCredentialFailure(provider, failure, 'write');
+          updateCredentialStatus();
+        }
+        throw failure;
+      }
+      if (current.revision !== revision) {
+        if (verify) throw new Error('接口已变化，请重新保存预设');
+        return;
+      }
+      current.pendingBinding = null;
+    } else if (writing) {
+      state.connections[provider].keyRef = ref;
+      persistMigratedCredential(provider, previousRef, ref);
+      persist();
+    }
+    current.dirty = false; current.stage = ''; current.retry = ''; current.missingRef = '';
     current.message = ref || writing ? credentialSavedMessage(ref) : '';
+    if (repaired) current.message = `秘钥已加密保存并回读，已修复 ${repaired} 个预设的绑定`;
+    if (!key && restored && provider === 'novelai' && state.provider === provider) {
+      showRestoredNovelAIStatus();
+      updateConnectionStatus();
+    }
     updateCredentialStatus();
-    if (writing) persist();
   });
   current.writing = operation.catch(() => {});
-  return operation.then(() => provider === 'openai' ? syncAssistantConnection('openai') : undefined);
+  return operation.then(() => provider === 'openai' && !readOnly ? syncAssistantConnection('openai') : undefined);
 }
 
 function persistMigratedCredential(provider, previousRef, nextRef) {
@@ -2133,18 +2192,36 @@ async function presetOperation(operation) {
   finally { presetBusy = false; host.inert = false; }
 }
 
-async function commitLibraryEdit(provider, edit) {
-  let sent = false;
+async function persistConnectionSettings() {
+  persist();
+  if (isInstalled()) await waitForUIStateReceipt();
+  else if (!configCacheAvailable) throw new Error('本设备未能保存配置，请检查存储空间后重试');
+}
+
+async function commitAccountBinding(provider, previous, saved) {
+  const bind = () => {
+    const count = repairCredentialBindings(state, provider, previous, saved);
+    state.connections[provider].keyRef = saved.ref;
+    return count;
+  };
   try {
-    return await editConnectionLibrary(state, provider, edit, async () => {
-      persist();
-      sent = true;
-      if (isInstalled()) await waitForUIStateReceipt();
-      else if (!configCacheAvailable) throw new Error('本设备未能保存配置，请检查存储空间后重试');
-    });
+    if (saved.replacedMissing) return await editConnectionLibrary(state, provider, bind, persistConnectionSettings);
+    bind();
+    await persistConnectionSettings();
+    return 0;
+  } catch (error) {
+    state.connections[provider].keyRef = previous.keyRef;
+    try { persist(); } catch { configSaveState = 'error'; refreshSaveStatus(); }
+    throw error;
+  }
+}
+
+async function commitLibraryEdit(provider, edit) {
+  try {
+    return await editConnectionLibrary(state, provider, edit, persistConnectionSettings);
   } catch (error) {
     // The host rejected the change or timed out after the local cache was written.
-    if (sent) { try { persist(); } catch { configSaveState = 'error'; refreshSaveStatus(); } }
+    try { persist(); } catch { configSaveState = 'error'; refreshSaveStatus(); }
     throw error;
   }
 }
@@ -2221,11 +2298,11 @@ async function loadCurrentPreset(provider, id) {
         key, endpoint: state.connections[provider].endpoint, auth: state.connections[provider].auth || 'none',
       });
       credentialState[provider].message = key ? credentialSavedMessage(connection.keyRef) : '';
-      Object.assign(credentialState[provider], { error: false, stage: '', dirty: false });
+      Object.assign(credentialState[provider], { error: false, stage: '', dirty: false, missingRef: '', pendingBinding: null });
       credentialState[provider].revision++;
       resetConnection();
     } else if (warning && resolvePresetConnection(state, provider, preset)?.keyRef === state.connections[provider].keyRef) {
-      Object.assign(credentialState[provider], { error: true, stage: 'read', message: warning.message });
+      setCredentialFailure(provider, warning, 'read');
     }
     persist();
     let syncFailed = false;
@@ -3102,6 +3179,8 @@ async function switchConnectionProfile(id) {
     Object.assign(credentials[provider], { key, endpoint: entry.connection.endpoint, auth: entry.connection.auth || 'none' });
     credentialState[provider].revision++;
     credentialState[provider].dirty = false;
+    credentialState[provider].missingRef = '';
+    credentialState[provider].pendingBinding = null;
     credentialState[provider].error = false; credentialState[provider].stage = '';
     credentialState[provider].message = key ? credentialSavedMessage(entry.connection.keyRef) : '';
     keyVisible = false;
@@ -5456,6 +5535,13 @@ export function mountPlugin(root, next) {
       case 'favorite': toggleDrawingFavorite(target.dataset.image); break;
       case 'random-seed': state.seed = Math.floor(Math.random() * 1000000000); persist(); render(); break;
       case 'organize': state.prompt = [...new Set(state.prompt.split(',').map((tag) => tag.trim()).filter(Boolean))].join(', '); persist(); render(); toast('提示词已整理'); break;
+      case 'credential-retry': {
+        const provider = state.provider, current = credentialState[provider];
+        if (!current.error || !current.retry) break;
+        try { await saveConnection(provider, { verify: true, readOnly: current.retry === 'read' }); }
+        catch (error) { toast(error.message, 'error'); }
+        break;
+      }
       case 'test-connection': checkConnection(true); break;
       case 'network-diagnostics': debugToolsPanel.selectProvider(state.provider); showPage('debug'); break;
       case 'debug-tools': showPage('debug'); break;
@@ -5703,9 +5789,20 @@ export function mountPlugin(root, next) {
           if (state.assistant.source === 'api') resetAssistantModels();
         }
         const current = credentialState[state.provider];
-        current.dirty = true; current.revision++; current.error = false; current.stage = 'pending';
-        current.message = '秘钥待保存';
-        scheduleConnectionSave(state.provider);
+        current.pendingBinding = null;
+        current.revision++;
+        clearTimeout(current.timer);
+        const repairing = current.missingRef && current.missingRef === state.connections[state.provider].keyRef;
+        if (repairing && !event.target.value.trim()) {
+          current.dirty = false;
+          setCredentialFailure(state.provider, credentialError('CREDENTIAL_ACCOUNT_MISSING'), 'read');
+        } else {
+          current.dirty = true; current.error = false; current.stage = 'pending';
+          // An interim value must not become the permanent key of every linked preset.
+          const typing = repairing && event.target === document.activeElement && event.inputType !== 'insertFromPaste';
+          current.message = typing ? '输入完成后移开焦点即可保存秘钥' : '秘钥待保存';
+          if (!typing) scheduleConnectionSave(state.provider);
+        }
         updateCredentialStatus();
       } else { persist(); updateCredentialStatus(); }
       resetConnection();
@@ -5852,7 +5949,8 @@ export function mountPlugin(root, next) {
       return;
     }
     if (event.target.matches('[data-transient="key"]')) {
-      scheduleConnectionSave(state.provider, true); return;
+      if (credentialState[state.provider].dirty) scheduleConnectionSave(state.provider, true);
+      return;
     }
     if (event.target.dataset.sdwebui) {
       commitSDWebUIFields(); return;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCredentialVault } from './credential-vault.js';
 import { credentialError, credentialFailure, credentialSavedMessage } from './credential-errors.js';
-import { AUTO_BIND, editConnectionLibrary, normalizeConnections, normalizeConnection, preparePresetConnection, resolvePresetConnection,
+import { AUTO_BIND, editConnectionLibrary, normalizeConnections, normalizeConnection, preparePresetConnection, repairCredentialBindings, resolvePresetConnection,
   saveConnectionProfile, deleteConnectionProfile, setCurrentConnection, verifyConnectionKey } from './connections.js';
 globalThis.window = { addEventListener() {} };
 const { normalizeNovelAIState, saveNovelAIPreset, loadNovelAIPreset, novelAIPresetDirty } = await import('./ui/novelai.js');
@@ -227,6 +227,96 @@ test('a positive write response is not sufficient when read-back differs or acce
     } });
     await assert.rejects(vault.write('novelai', 'fixture-only'), { code: deniedAt ? 'CREDENTIAL_DENIED' : 'CREDENTIAL_VERIFY' });
     assert.equal(saved.data.size, 0);
+  }
+});
+
+test('repair only relinks the selected matching profile and its dependent presets on all image providers', () => {
+  for (const [provider, normalize, save, load] of [
+    ['novelai', normalizeNovelAIState, saveNovelAIPreset, loadNovelAIPreset],
+    ['openai', normalizeOpenAIState, saveOpenAIPreset, loadOpenAIPreset],
+    ['comfyui', normalizeComfyState, saveComfyPreset, loadComfyPreset],
+    ['sdwebui', normalizeSDWebUIState, saveSDWebUIPreset, loadSDWebUIPreset],
+  ]) {
+    const state = fixture();
+    const keyRef = `account:${crypto.randomUUID()}`;
+    const saved = { ref: `account:${crypto.randomUUID()}`, replacedMissing: true };
+    setCurrentConnection(state, provider, { keyRef, endpoint: 'https://a.example', auth: 'bearer' });
+    const previous = { ...state.connections[provider] };
+    const other = saveConnectionProfile(state, provider, 'Other');
+    const selected = saveConnectionProfile(state, provider, 'Shared');
+    const first = save(state, 'A'), second = save(state, 'B');
+    assert.equal(second.connectionProfileId, selected.id);
+    state.presetBindings[provider] = '';
+    const unbound = save(state, 'Params');
+    load(state, first.id);
+    const before = structuredClone(state);
+    assert.equal(repairCredentialBindings(state, provider, previous, { ...saved, replacedMissing: false }), 0);
+    assert.deepEqual(state, before);
+    assert.equal(repairCredentialBindings(state, provider, previous, saved), 2);
+    assert.equal(other.connection.keyRef, keyRef);
+    assert.equal(resolvePresetConnection(state, provider, unbound), null);
+    const fresh = structuredClone(state);
+    normalize(fresh); normalizeConnections(fresh);
+    for (const preset of [first, second]) {
+      load(fresh, preset.id);
+      assert.equal(fresh.connections[provider].keyRef, saved.ref);
+    }
+  }
+});
+
+test('repair rejects changed destinations, identities, different records and browser credentials', () => {
+  const state = fixture(), provider = 'sdwebui';
+  const old = `account:${crypto.randomUUID()}`;
+  setCurrentConnection(state, provider, { keyRef: old, endpoint: 'https://a.example', auth: 'basic', username: 'one' });
+  const previous = { ...state.connections[provider] };
+  const saved = { ref: `account:${crypto.randomUUID()}`, replacedMissing: true };
+  const preset = saveSDWebUIPreset(state, 'Original');
+  for (const change of [{ endpoint: 'https://b.example' }, { username: 'two' }, { auth: 'bearer' },
+    { keyRef: `account:${crypto.randomUUID()}` }, { keyRef: old.replace('account:', 'browser:') }]) {
+    state.connections[provider] = { ...previous, ...change };
+    for (const prior of [previous, state.connections[provider]]) {
+      assert.equal(repairCredentialBindings(state, provider, prior, saved), 0);
+      assert.equal(resolvePresetConnection(state, provider, preset).keyRef, old);
+    }
+  }
+});
+
+test('legacy snapshots repair only the selected preset, with rollback on settings failure', async () => {
+  const state = fixture(), provider = 'novelai';
+  const keyRef = `account:${crypto.randomUUID()}`;
+  const saved = { ref: `account:${crypto.randomUUID()}`, replacedMissing: true };
+  setCurrentConnection(state, provider, { keyRef, endpoint: 'https://a.example' });
+  state.presetBindings.novelai = 'legacy';
+  saveNovelAIPreset(state, 'First'); saveNovelAIPreset(state, 'Second');
+  const repair = () => repairCredentialBindings(state, provider, state.connections[provider], saved);
+  await assert.rejects(editConnectionLibrary(state, provider, repair, () => { throw new Error('rejected'); }), /rejected/);
+  assert.deepEqual(state.novelaiPresets.map(p => p.connection.keyRef), [keyRef, keyRef]);
+  assert.equal(repair(), 1);
+  assert.deepEqual(state.novelaiPresets.map(p => p.connection.keyRef), [keyRef, saved.ref]);
+});
+
+test('unavailable routes and login, permission or network failures never trigger account repair', async () => {
+  const keyRef = `account:${crypto.randomUUID()}`;
+  const detail = 'private fixture detail';
+  for (const [error, code] of [
+    [{ status: 401 }, 'CREDENTIAL_ACCOUNT_SESSION'], [{ status: 409 }, 'CREDENTIAL_ACCOUNT_SESSION'],
+    [{ status: 403 }, 'CREDENTIAL_DENIED'], [{ status: 404 }, 'CREDENTIAL_ACCOUNT_COMPONENT'],
+    [{ status: 404, message: '此秘钥不属于当前接口' }, 'CREDENTIAL_INVALID'],
+    [{ status: 503 }, 'CREDENTIAL_ACCOUNT_STORAGE'], [{ name: 'TimeoutError' }, 'CREDENTIAL_TIMEOUT'],
+    [{ name: 'TypeError', scope: 'tavern-storage' }, 'CREDENTIAL_ACCOUNT_NETWORK'],
+    [null, 'CREDENTIAL_ACCOUNT_STORAGE'],
+  ]) {
+    const calls = [], storageStub = storage();
+    const vault = createCredentialVault({ account: 'test', storage: storageStub, serverRequest: async (action) => {
+      calls.push(action);
+      if (error) throw { message: detail, ...error };
+      return {};
+    } });
+    await assert.rejects(vault.read('novelai', keyRef), { code });
+    await assert.rejects(vault.save('novelai', 'fixture-only', keyRef), { code });
+    assert.deepEqual(calls, ['credential/read', 'credential/read']);
+    assert.equal(storageStub.data.size, 0);
+    assert.ok(!credentialError(code).message.includes(detail));
   }
 });
 
@@ -582,6 +672,6 @@ test('credential failures expose only an allowlisted cause and actionable text',
     assert.ok(failure.code.startsWith('CREDENTIAL_'));
     assert.equal(credentialError(failure.code).message, failure.message);
   }
-  assert.equal(credentialFailure(new Error(privateDetail), 'read').code, 'CREDENTIAL_MISSING');
+  assert.equal(credentialFailure(new Error(privateDetail), 'read').code, 'CREDENTIAL_READ');
   assert.match(credentialSavedMessage(ref), /酒馆账号/);
 });

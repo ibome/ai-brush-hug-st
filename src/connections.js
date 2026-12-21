@@ -162,6 +162,30 @@ export function matchesCurrent(state, provider, entry) {
   return JSON.stringify(entry.connection) === JSON.stringify(normalizeConnection(provider, state.connections[provider]));
 }
 
+// Only a verified replacement of a missing account record can repair an
+// existing binding. Normal key rotation must leave saved presets unchanged.
+export function repairCredentialBindings(state, provider, previous, saved) {
+  if (!saved.replacedMissing || !validKeyRef(saved.ref) || !saved.ref.startsWith('account:')
+    || !validKeyRef(previous.keyRef) || !previous.keyRef.startsWith('account:') || saved.ref === previous.keyRef) return 0;
+  const live = state.connections[provider];
+  const sameService = (connection) => connection?.keyRef === previous.keyRef
+    && ['endpoint', 'path', 'auth', 'username'].every((key) => connection[key] === previous[key]);
+  if (!sameService(live)) return 0;
+  const selected = state.connectionProfiles[provider].find((row) => row.id === state.connectionProfileIds[provider]);
+  const presets = state[presetListKey(provider)] || [];
+  let count = 0;
+  if (selected && sameService(selected.connection)) {
+    selected.connection.keyRef = saved.ref;
+    count = presets.filter((row) => row.connectionProfileId === selected.id).length;
+  }
+  const preset = currentPreset(state, provider);
+  if (presetBinding(preset) === 'legacy' && sameService(preset.connection)) {
+    preset.connection.keyRef = saved.ref;
+    count++;
+  }
+  return count;
+}
+
 function autoProfile(state, provider, preset) {
   const entries = state.connectionProfiles[provider];
   const selected = entries.find((row) => row.id === state.connectionProfileIds[provider]);

@@ -197,6 +197,7 @@ export function currentAccount() { return environment().account || 'preview'; }
 export function credentialRequest(action, provider, value = {}) {
   if (!isInstalled()) {
     previewVault ||= createCredentialVault({ account: 'preview', storage: getBrowserStorage() });
+    if (action === 'save') return previewVault.save(provider, value.key, value.ref);
     return action === 'read' ? previewVault.read(provider, value.ref, { fresh: value.fresh === true }) : previewVault.write(provider, value.key, value.ref);
   }
   return new Promise((resolve, reject) => {

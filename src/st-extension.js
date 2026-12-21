@@ -409,6 +409,7 @@ async function start() {
         try {
           let value;
           if (data.action === 'read') value = await credentialVault.read(data.provider, data.ref, { fresh: data.fresh === true });
+          else if (data.action === 'save') value = await credentialVault.save(data.provider, data.key, data.ref);
           else if (data.action === 'write') value = await credentialVault.write(data.provider, data.key, data.ref);
           else throw new Error('未知秘钥操作');
           post('linghuashi:secret-result', { requestId: data.requestId, value });

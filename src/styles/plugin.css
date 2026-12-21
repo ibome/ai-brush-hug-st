@@ -551,6 +551,7 @@ button, strong, label { overflow-wrap: anywhere; }
 .credential-input .ui-icon-button svg { width: 15px; height: 15px; }
 .credential-status { margin: -8px 0 16px; font-size: 11px; color: var(--secondary); min-height: 16px; overflow-wrap: anywhere; }
 .credential-status[data-error="true"] { color: var(--danger); }
+.credential-status .ui-button { margin: 4px 0 0 6px; min-height: 32px; padding: 4px 9px; vertical-align: middle; }
 .openai-validation { color: var(--danger); font-size: 11px; line-height: 1.8; margin: 0 0 18px; overflow-wrap: anywhere; }
 .openai-request-dialog { width: 560px; }
 .openai-request-dialog pre { padding: 12px; font: 11px/1.8 Consolas, "Courier New", monospace; background: var(--surface); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius); }
