@@ -8,7 +8,7 @@ const messages = {
   CREDENTIAL_REQUIRED: '此接口需要秘钥，请先填写；如只需保存画风等参数，请选择「仅保存参数」',
   CREDENTIAL_VERIFY: '秘钥回读校验失败，未更新接口绑定。请检查酒馆账号和存储状态后重试',
   CREDENTIAL_DENIED: '当前账号无权访问酒馆秘钥库。请在「扩展组件」检测授权，联系管理员后重试',
-  CREDENTIAL_ACCOUNT_STORAGE: '酒馆账号秘钥库暂不可用，请更新服务器存储组件并重启酒馆；旧浏览器秘钥请在原设备打开后保存迁移',
+  CREDENTIAL_ACCOUNT_STORAGE: '暂时无法访问酒馆账号秘钥库，请稍后重试。如果刚重置了账号且反复失败，请管理员检查账号目录和服务器增强组件（建议 0.22.2 或以上）',
   CREDENTIAL_LEGACY_ACCOUNT: '旧版增强组件无法为此账号保存秘钥。请管理员更新服务器组件至 0.22.1 或以上并重启酒馆，然后重新保存',
   CREDENTIAL_ACCOUNT_CONFLICT: '酒馆账号秘钥记录冲突或已达上限，请保留原设置并联系管理员检查',
   CREDENTIAL_SERVER: '酒馆秘钥接口暂时无法访问，请核对登录状态后重试',

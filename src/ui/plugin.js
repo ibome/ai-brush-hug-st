@@ -1453,6 +1453,17 @@ export async function restoreCredentials() {
   }
   await localToolsPanel.restore();
   await syncAssistantConnection();
+  // Restoring a key must not trigger any provider requests.
+  if (state.provider === 'novelai' && !credentialState.novelai.dirty) {
+    const { key, endpoint } = credentials.novelai;
+    const route = resolveNovelAIService(key, endpoint);
+    resolvedService = route.kind === 'resolved' ? route : null;
+    connectionStatus = {
+      message: resolvedService ? `已选择${resolvedService.title}，尚未鉴权`
+        : route.kind === 'identify' ? '已读取秘钥，点击测试连接确认服务' : route.message,
+      tone: route.kind === 'error' ? 'error' : 'neutral',
+    };
+  }
 }
 
 function resetAssistantModels() {

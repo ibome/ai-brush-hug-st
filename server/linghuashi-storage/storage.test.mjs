@@ -165,6 +165,53 @@ test('timed cleanup runs without a browser and resumes after server restart', as
   assert.equal((await fresh.dispatch(account, 'list')).rows.length, 0);
 });
 
+test('reset drops cached chats and drawings even when the host has already recreated the directories', async (t) => {
+  const { root, user, service } = await fixture(t);
+  const account = await user('account-a');
+  await service.dispatch(account, 'add', add(row('old', { chatBinding: bound })));
+  await fs.rename(account.directories.root, path.join(root, 'retired'));
+  const replacement = createStorageService();
+  await replacement.dispatch(account, 'add', add(row('new')));
+  await assert.rejects(service.image(account, 'old'), { status: 404 });
+  assert.deepEqual((await service.dispatch(account, 'list')).rows.map(r => r.id), ['new']);
+  assert.equal(await service.dispatch(account, 'chat/get', { id: bound.id }), null);
+  assert.equal((await service.dispatch(account, 'backup/chats')).rows.length, 0);
+  assert.equal((await fs.readFile((await service.image(account, 'new')).file)).length, Buffer.from(png, 'base64').length);
+});
+
+test('background cleanup never recreates deleted accounts or applies an old policy to a replacement account', async (t) => {
+  let time = current;
+  const { root, user, service } = await fixture(t, { now: () => time });
+  const gone = await user('removed'), reset = await user('reset');
+  for (const account of [gone, reset]) {
+    await service.dispatch(account, 'add', add(row('same-id')));
+    await service.dispatch(account, 'policy', { active: true, cleanupMode: 'time', cleanupUnit: 'hours', cleanupInterval: 1 });
+    await fs.rename(account.directories.root, path.join(root, `${account.profile.handle}-retired`));
+  }
+  const fresh = createStorageService();
+  await fresh.dispatch(reset, 'add', add(row('same-id', { favorite: true })));
+  time += 3600001;
+  await service.tick();
+  await assert.rejects(fs.stat(gone.directories.root), { code: 'ENOENT' });
+  assert.equal((await service.dispatch(reset, 'list')).rows[0].favorite, true);
+  await service.image(reset, 'same-id');
+  assert.equal((await createStorageService().dispatch(reset, 'list')).rows[0].favorite, true);
+});
+
+test('replacement storage paths are validated again and missing subdirectories do not destroy the index', async (t) => {
+  const { root, user, service } = await fixture(t);
+  const account = await user('account-a');
+  await service.dispatch(account, 'add', add(row('keep')));
+  const metadata = path.join(account.directories.root, 'linghuashi');
+  await fs.rename(path.join(metadata, 'references'), path.join(root, 'old-references'));
+  assert.deepEqual((await service.dispatch(account, 'reference/list')).rows, []);
+  assert.equal((await service.dispatch(account, 'list')).rows[0].id, 'keep');
+  const outside = path.join(root, 'old-metadata');
+  await fs.rename(metadata, outside);
+  await fs.symlink(outside, metadata, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(service.dispatch(account, 'backup/status'), { status: 403 });
+});
+
 test('manual removal requires explicit confirmation for referenced images', async (t) => {
   const { user, service } = await fixture(t);
   const account = await user('account-a');

@@ -43,6 +43,44 @@ function browserStorage() {
 
 const missingLocal = { async read() { return undefined; }, async write() { assert.fail('key fell back to IndexedDB'); } };
 
+test('account reset: an already running server reopens the vault on the first write, even with a cached status', async (t) => {
+  const { dataRoot, profile, open, serverRequest } = await setup(t);
+  const account = '画师甲', user = profile(account), other = profile('画师乙');
+  const service = await open(), storage = browserStorage();
+  const page = () => createCredentialVault({ account, storage, database: missingLocal, serverRequest: serverRequest(service, user) });
+  const original = page();
+  const oldRef = await original.write('novelai', 'old-fixture');
+  const otherRequest = serverRequest(service, other);
+  const otherRecord = await otherRequest('credential/write', { provider: 'novelai', key: 'other-fixture' });
+  await fs.rename(user.directories.root, path.join(dataRoot, 'retired'));
+  await fs.mkdir(user.directories.userImages, { recursive: true });
+  const refs = await Promise.all([original.write('novelai', 'new-fixture', oldRef), page().write('openai', 'second-fixture')]);
+  assert.notEqual(refs[0], oldRef);
+  assert.equal(await page().read('novelai', refs[0]), 'new-fixture');
+  assert.equal(await page().read('openai', refs[1]), 'second-fixture');
+  await assert.rejects(page().read('novelai', oldRef), { code: 'CREDENTIAL_MISSING' });
+  assert.equal((await otherRequest('credential/read', { provider: 'novelai', id: otherRecord.id })).value, 'other-fixture');
+  assert.equal(storage.data.size, 0);
+  const metadata = path.join(user.directories.root, 'linghuashi');
+  for (const dir of [path.join(metadata, 'references'), path.join(metadata, 'task-results'), path.join(user.directories.userImages, 'linghuashi')]) {
+    assert.ok((await fs.stat(dir)).isDirectory());
+  }
+  assert.doesNotMatch(await fs.readFile(path.join(metadata, 'credentials.v1.json'), 'utf8'), /fixture/);
+});
+
+test('re-entering the same key after reset must not reuse the missing record from a warm page', async (t) => {
+  const { dataRoot, profile, open, serverRequest } = await setup(t);
+  const account = 'fixture', user = profile(account), service = await open();
+  const page = () => createCredentialVault({ account, storage: browserStorage(), database: missingLocal, serverRequest: serverRequest(service, user) });
+  const current = page(), old = await current.write('novelai', 'same-fixture');
+  await fs.rename(user.directories.root, path.join(dataRoot, 'retired'));
+  await fs.mkdir(user.directories.userImages, { recursive: true });
+  const saved = await current.write('novelai', 'same-fixture', old);
+  assert.notEqual(saved, old);
+  assert.equal(await page().read('novelai', saved), 'same-fixture');
+  assert.equal(await current.write('novelai', 'same-fixture', saved), saved);
+});
+
 test('account writes skip browser and native secrets, survive restart, and work on a fresh device', async (t) => {
   const { dataRoot, profile, open, serverRequest } = await setup(t);
   const account = 'alice', alice = profile(account), storage = browserStorage();

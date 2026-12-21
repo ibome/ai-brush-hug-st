@@ -103,7 +103,11 @@ export function createCredentialVault({ account, storage, request, serverRequest
     if (!key) return '';
     let sameReference = false;
     if (ref) {
-      try { sameReference = await read(provider, ref) === key; } catch {}
+      // A reset can remove the server record while an older page still has its value.
+      try { sameReference = await read(provider, ref, { fresh: ref.startsWith('account:') }) === key; }
+      catch (error) {
+        if (ref.startsWith('account:') && error.code !== 'CREDENTIAL_MISSING') throw error;
+      }
     }
     if (sameReference && !ref.startsWith('browser:')) return ref;
     let store;

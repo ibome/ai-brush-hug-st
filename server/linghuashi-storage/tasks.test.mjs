@@ -45,6 +45,19 @@ test('frozen task survives restart with parameters and secret reference, but no 
   assert.ok(!(await fs.readFile(path.join(f.user().directories.root, 'linghuashi/tasks.json'), 'utf8')).includes('NEVER-PERSIST'));
 });
 
+test('a reset discards the in-memory task ledger and cannot resume the old queue', async (t) => {
+  const f = await fixture(t);
+  const previous = await f.create();
+  const dir = f.user().directories;
+  await fs.rename(dir.root, path.join(f.root, 'retired'));
+  await fs.mkdir(dir.userImages, { recursive: true });
+  assert.deepEqual((await f.call('list')).rows, []);
+  const next = await f.create();
+  assert.notEqual(next.id, previous.id);
+  const restored = await createStorageService().dispatch(f.user(), 'task/list');
+  assert.deepEqual(restored.rows.map(row => row.id), [next.id]);
+});
+
 test('two pages claiming the same task produce one owner and stale token cannot submit', async (t) => {
   const f = await fixture(t), row = await f.create();
   const claims = await Promise.all([f.claim(row), f.claim(row)]);

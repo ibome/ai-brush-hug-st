@@ -82,6 +82,19 @@ async function atomicFile(target, bytes) {
   } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
 }
 
+// A Tavern reset can replace the account tree without changing its handle or path.
+// Directory contents change on normal saves, so don't use mtime/ctime as identity.
+async function directoryId(directory) {
+  let stat;
+  try { stat = await fs.lstat(directory, { bigint: true }); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!stat.isDirectory()) throw fail('账号存储目录无效，请联系管理员检查', 403);
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
 export function createStorageService({ allowedAccounts = null, now = Date.now, credentialMasterKey = null } = {}) {
   const accounts = new Map();
   const locks = new Map();
@@ -98,6 +111,18 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
     if (actual !== parent && !actual.startsWith(parent + path.sep)) throw fail('图片目录不在账号目录内', 403);
     return actual;
   }
+  // Only called inside the per-account queue. Never recreate folders from a timer.
+  async function currentEntry(entry) {
+    if (accounts.get(entry.handle) !== entry) return false;
+    let current = false;
+    try {
+      const ids = await Promise.all(entry.directories.map(directoryId));
+      current = ids.every((id, i) => id !== null && id === entry.directoryIds[i]);
+      return current;
+    } finally {
+      if (!current) accounts.delete(entry.handle);
+    }
+  }
   async function account(user) {
     const handle = user?.profile?.handle;
     if (!handle) throw fail('酒馆登录已失效，请重新登录并刷新页面', 401);
@@ -105,13 +130,20 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
     if (allowedAccounts && !allowedAccounts.includes(handle)) throw fail('当前账号尚未安装服务器存图组件', 403);
     if (!user?.directories?.root || !user.directories.userImages) throw fail('酒馆未提供账号存储目录，请联系管理员检查服务器组件', 503);
     const root = path.resolve(user.directories.root);
+    const imagePath = path.resolve(user.directories.userImages, 'linghuashi');
     let entry = accounts.get(handle);
     if (entry) {
-      if (entry.root !== root) throw fail('账号目录发生变化', 409);
-      return entry;
+      if (entry.root !== root || entry.imagePath !== imagePath) throw fail('账号目录发生变化', 409);
+      if (await currentEntry(entry)) return entry;
     }
-    const metadata = await secureDirectory(path.join(root, 'linghuashi'), root);
-    const images = await secureDirectory(path.join(user.directories.userImages, 'linghuashi'), root);
+    const metadataPath = path.join(root, 'linghuashi');
+    const metadata = await secureDirectory(metadataPath, root);
+    const images = await secureDirectory(imagePath, root);
+    const results = await secureDirectory(path.join(metadata, 'task-results'), root);
+    const referencesDirectory = await secureDirectory(path.join(metadata, 'references'), root);
+    const directories = [metadataPath, imagePath, results, referencesDirectory];
+    const directoryIds = await Promise.all(directories.map(directoryId));
+    if (directoryIds.includes(null)) throw fail('账号存储目录正在重建，请稍后重试', 503);
     const file = path.join(metadata, 'index.json');
     let index;
     try { index = JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -120,7 +152,6 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
       index = { version: 1, revision: 0, rows: {}, chats: {}, policy: policy(), lastCleanup: now(), pendingDelete: [] };
     }
     if (index.version !== 1 || !object(index.rows) || !object(index.chats)) throw fail('服务器图片记录版本无效', 500);
-    const results = await secureDirectory(path.join(metadata, 'task-results'), root);
     const tasksFile = path.join(metadata, 'tasks.json');
     const taskFile = (id) => path.join(results, `${id}.bin`);
     const tasks = createTaskLedger({
@@ -152,8 +183,7 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
       },
       removeResult: (id) => fs.rm(taskFile(id), { force: true }),
     });
-    const referencesDirectory = await secureDirectory(path.join(metadata, 'references'), root);
-    entry = { handle, root, images, metadata, file, index, tasks,
+    entry = { handle, root, imagePath, images, metadata, directories, directoryIds, file, index, tasks,
       credentials: createAccountCredentialVault({ root: metadata, handle, masterKey: credentialMasterKey }),
       references: createReferenceAssets(referencesDirectory) };
     accounts.set(handle, entry);
@@ -420,7 +450,9 @@ export function createStorageService({ allowedAccounts = null, now = Date.now, c
     dispatch, image,
     async enroll(user) { return serialized(user.profile.handle, () => account(user)); },
     async tick() {
-      await Promise.all([...accounts.values()].map((entry) => serialized(entry.handle, () => cleanup(entry))
+      await Promise.all([...accounts.values()].map((entry) => serialized(entry.handle, async () => {
+        if (await currentEntry(entry)) await cleanup(entry);
+      })
         .catch(() => { console.error('[Linghuashi] Scheduled storage cleanup failed'); })));
     },
     async drain() { await Promise.allSettled([...locks.values()]); },
