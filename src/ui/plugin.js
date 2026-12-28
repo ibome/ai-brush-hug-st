@@ -60,7 +60,8 @@ import { AssistantWorkflowPanel } from './assistant-workflow.js';
 import { TaskPromptPanel } from './assistant-rules.js';
 import { START_GOALS, normalizeExperience, imageReadiness, assistantReadiness, storageReadiness, failureActions, guideSteps, guideStepComplete } from '../start-guide.js';
 import { renderStartGuide, renderReadiness, renderFailureActions, readinessBadge, guideCommand, renderFirstSuccess } from './start-guide.js';
-import { selectChatDrawingMode } from '../chat-reply-prompt.js';
+import { chatTagSource, REPLY_COUNT_CHOICES, selectChatDrawingMode, validReplyCount } from '../chat-reply-prompt.js';
+import { requestSingleImage } from '../single-image.js';
 import { FirstSuccessVerification } from '../first-success.js';
 import { experienceFold } from './experience.js';
 import { buildProfileMessages, manualProfileSource } from '../profile-ai.js';
@@ -256,15 +257,10 @@ window.addEventListener('pagehide', () => pendingSave.flush());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pendingSave.flush(); });
 state.history = Array.isArray(state.history) ? state.history.filter((id) => samples.some((sample) => sample.id === id)) : [...initial.history];
 state.favorites = Array.isArray(state.favorites) ? state.favorites.filter((id) => samples.some((sample) => sample.id === id)) : [];
-const hadSavedSettings = Boolean(savedUI.settingsVersion);
-const hadExplicitChatMode = ['tavern', 'tags'].includes(savedUI.chatTagSource);
-if (!state.settingsVersion) {
-  state.page = 'settings';
+if (!state.settingsVersion) state.page = 'settings';
+if (!state.settingsVersion || state.settingsVersion < 2) {
+  state.chatTagSource = chatTagSource(savedUI);
   state.settingsVersion = 2;
-  state.chatTagSource = 'tavern';
-} else if (state.settingsVersion < 2) {
-  state.settingsVersion = 2;
-  if (!hadExplicitChatMode && hadSavedSettings) state.chatTagSource = 'tags';
 }
 if (state.page === 'preferences') state.page = 'settings';
 delete state.single;
@@ -4929,6 +4925,7 @@ async function enqueueGeneration(request, assistantResult, imageEdit) {
       throw new Error('角色档案快照属于另一聊天，请重新准备提示词');
     }
     if (!imageEdit) snapshot = applyCharacterScene(snapshot, scene, assistantPlan?.characters, assistantPlan?.characterIds);
+    if (request?.automatic && request.singleImage && !assistantPlan && !imageEdit) requestSingleImage(snapshot);
     if ((!imageEdit || request?.quickImage && !request.edits) && state.confirm) {
       const confirmation = request?.quickImage ? imageEditDraft(snapshot) : snapshot;
       if (!await confirmGeneration(confirmation, request)) { report('cancelled'); return; }
@@ -5223,6 +5220,12 @@ export function mountPlugin(root, next) {
       selectChatDrawingMode(state, target.dataset.value);
       state.auto = true; state.inline = true;
       persist(); render(true); return;
+    }
+    if (target.dataset.choice === 'chatReplyCount' && REPLY_COUNT_CHOICES.includes(target.dataset.value)) {
+      state.chatReplyCount = target.dataset.value;
+      persist(); render(true);
+      host.querySelector(`[data-choice="chatReplyCount"][aria-pressed="true"]`)?.focus({ preventScroll: true });
+      return;
     }
     if (target.dataset.choice && ['generationMode', 'cacheLocation'].includes(target.dataset.choice)) {
       if (target.dataset.choice === 'cacheLocation') { await switchImageStorage(target.dataset.value); return; }
@@ -5890,6 +5893,8 @@ export function mountPlugin(root, next) {
     }
     const key = event.target.dataset.setting;
     if (!key || !Object.hasOwn(state, key)) return;
+    // Commit the full number on change, not an intermediate digit of an invalid count.
+    if (key === 'chatReplyCustomCount') return;
     state[key] = event.target.type === 'checkbox' ? event.target.checked : event.target.type === 'number' ? Number(event.target.value) : event.target.value;
     if (Object.hasOwn(SETTINGS_DEFAULTS, key) && !['triggerPrefix', 'triggerSuffix'].includes(key)) Object.assign(state, normalizeSettings(state));
     if (key === 'provider') { keyVisible = false; resetConnection(); checkConnection(); }
@@ -6130,7 +6135,15 @@ export function mountPlugin(root, next) {
       return;
     }
     const key = event.target.dataset.setting;
-    if (['triggerPrefix', 'triggerSuffix'].includes(key)) {
+    if (key === 'chatReplyCustomCount') {
+      if (validReplyCount(event.target.valueAsNumber)) {
+        state.chatReplyCustomCount = event.target.valueAsNumber;
+        persist();
+      } else {
+        toast(`请输入 1～${event.target.max} 的整数，已保留 ${state.chatReplyCustomCount} 张`);
+      }
+      event.target.value = state.chatReplyCustomCount;
+    } else if (['triggerPrefix', 'triggerSuffix'].includes(key)) {
       Object.assign(state, normalizeSettings(state));
       event.target.value = state[key];
       persist(); updateTriggerFormat();

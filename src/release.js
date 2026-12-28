@@ -1,6 +1,6 @@
 export const RELEASE = Object.freeze({
-  version: '0.26.30',
-  build: '20261221-profile-easy',
+  version: '0.26.31',
+  build: '20261228-chat-count',
   repository: 'ibome/ai-brush-hug-st',
   url: 'https://github.com/ibome/ai-brush-hug-st',
   storageProtocol: 2,

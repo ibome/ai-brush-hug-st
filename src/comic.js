@@ -4,6 +4,7 @@ import { setAdvanced, advancedOf, modelCapabilities } from './advanced-generatio
 import { normalizeAssistant } from './prompt-assistant.js';
 import { ASSISTANT_MAX_TOKENS } from './assistant-limits.js';
 import { renderTaskRules } from './assistant-rules.js';
+import { requestSingleImage } from './single-image.js';
 
 export const COMIC_LIMITS = Object.freeze({ projects: 8, chapters: 200, series: 40, panels: 12, bubbles: 4, versions: 16, jobs: 24, bytes: 750000 });
 export const COMIC_TABS = [['story', '剧情与分镜'], ['generate', '画格生成'], ['layout', '排版与对白'], ['read', '阅读与导出']];
@@ -300,23 +301,7 @@ export function comicPanelSnapshot(base, project, panel) {
   params.positive = [project.style, panel.shot, panel.positive, 'single comic panel, no text, no speech bubbles'].filter(Boolean).join(', ');
   params.negative = [project.negative, panel.negative, 'text, watermark, speech bubble, caption, comic page, collage'].filter(Boolean).join(', ');
   params.seed = -1;
-  if (snapshot.provider === 'novelai') params.nSamples = 1;
-  if (snapshot.provider === 'openai') {
-    params.n = 1;
-    const extra = JSON.parse(params.extra || '{}');
-    delete extra.n;
-    for (const key of ['n_samples', 'batch_size', 'batch_count']) if (Object.hasOwn(extra, key)) extra[key] = 1;
-    if (Object.hasOwn(extra, 'seed')) extra.seed = -1;
-    params.extra = JSON.stringify(extra);
-  }
-  if (snapshot.provider === 'sdwebui') params.batch = 1;
-  if (snapshot.provider === 'comfyui') {
-    params.batchSize = 1;
-    params.batch = 1;
-    if (!snapshot.config.mapping.batch && Object.values(snapshot.config.graph).some((node) => Number(node.inputs?.batch_size) > 1)) {
-      throw new Error('漫画每格仅生成 1 张，请先在 ComfyUI 工作流映射批量数量或将 batch_size 设为 1');
-    }
-  }
+  requestSingleImage(snapshot, { comic: true });
   const previousAdvanced = advancedOf(snapshot);
   setAdvanced(snapshot, { mode: 'text' });
   const reference = project.characterScene?.entries.find((entry) => entry.profileId === project.referenceProfileId

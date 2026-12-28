@@ -1,8 +1,8 @@
 import { escapeHtml } from '../config.js';
 import { icon } from '../icons.js';
 import { CHARACTER_THEMES } from './appearance.js';
-import { CHAT_DEFAULTS } from '../chat.js';
-import { chatDrawingMode } from '../chat-reply-prompt.js';
+import { CHAT_DEFAULTS, CHAT_SLOT_LIMIT } from '../chat.js';
+import { chatDrawingMode, REPLY_COUNT_CHOICES, validReplyCount } from '../chat-reply-prompt.js';
 import { experienceFold } from './experience.js';
 
 export const PROMPT_TRIGGER_FORMAT = Object.freeze({
@@ -37,6 +37,8 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   triggerPrefix: PROMPT_TRIGGER_FORMAT.prefix,
   triggerSuffix: PROMPT_TRIGGER_FORMAT.suffix,
   chatTagSource: 'tavern',
+  chatReplyCount: 'auto',
+  chatReplyCustomCount: 1,
 });
 
 export const SETTING_LIMITS = {
@@ -61,7 +63,9 @@ export function normalizeSettings(input = {}) {
     cleanupMode: ['manual', 'time', 'count'],
     cleanupUnit: ['hours', 'days'],
     chatTagSource: ['tavern', 'tags'],
+    chatReplyCount: REPLY_COUNT_CHOICES,
   };
+  if (validReplyCount(source.chatReplyCustomCount)) result.chatReplyCustomCount = source.chatReplyCustomCount;
   for (const [key, values] of Object.entries(choices)) {
     if (values.includes(source[key])) result[key] = source[key];
   }
@@ -86,6 +90,27 @@ export function normalizeSettings(input = {}) {
 const switchRow = (key, title, checked, description = '') => `<label class="setting-switch-row${description ? ' has-description' : ''}"><span class="setting-switch-copy"><span class="setting-switch-title">${title}</span>${description ? `<small id="setting-${key}-help">${escapeHtml(description)}</small>` : ''}</span><span class="ui-toggle"><input type="checkbox" data-setting="${key}" aria-label="${title}" ${description ? `aria-describedby="setting-${key}-help"` : ''} ${checked ? 'checked' : ''} /><span></span></span></label>`;
 const segmented = (key, label, value, options) => `<div class="settings-segmented" role="group" aria-label="${label}">${options.map(([id, title, name]) => `<button type="button" data-choice="${key}" data-value="${id}" aria-pressed="${value === id}" class="${value === id ? 'selected' : ''}">${icon(name)}<span>${title}</span></button>`).join('')}</div>`;
 const numeric = (key, label, value, unit, step = '1') => `<label class="setting-number"><span>${label}</span><span class="number-unit"><input type="number" data-setting="${key}" aria-label="${label}" min="${SETTING_LIMITS[key][0]}" max="${SETTING_LIMITS[key][1]}" step="${step}" value="${value}" /><span>${unit}</span></span></label>`;
+
+function replyCountControl(state) {
+  const choice = state.chatReplyCount;
+  const custom = choice === 'custom';
+  const customCount = validReplyCount(state.chatReplyCustomCount) ? state.chatReplyCustomCount : 1;
+  return `<div class="setting-control reply-count-control"><span>每条回复配图数量</span>
+    <div class="settings-segmented reply-count-options" role="group" aria-label="每条回复配图数量">
+      ${REPLY_COUNT_CHOICES.map((id) => {
+        const selected = choice === id;
+        const title = id === 'auto' ? '自动（1～2张）' : id === 'custom' ? '自定义' : `${id}张`;
+        return `<button type="button" data-choice="chatReplyCount" data-value="${id}" class="${selected ? 'selected' : ''}" aria-pressed="${selected}">${title}</button>`;
+      }).join('')}
+    </div>
+    ${custom ? `<label class="setting-number"><span>自定义张数（1～${CHAT_SLOT_LIMIT}）</span>
+      <span class="number-unit"><input type="number" inputmode="numeric" data-setting="chatReplyCustomCount" aria-label="自定义张数" min="1" max="${CHAT_SLOT_LIMIT}" step="1" value="${customCount}" /><span>张</span></span></label>` : ''}
+    <p class="settings-inline-help">${choice === 'auto'
+      ? '自动沿用内置规则和生图工坊的批量设置。想每条回复只画一张，请选「1张」。'
+      : '从下一条回复生效，每个画面只请求一张。标签不足不重复补画，多出的标签可手动生成。'}
+      ${custom ? '张数越多，回复越长，耗时和费用也可能增加。' : ''}</p>
+  </div>`;
+}
 
 export function renderSettings(state, additions = '', guide = '') {
   const count = state.history.length;
@@ -123,8 +148,9 @@ export function renderSettings(state, additions = '', guide = '') {
         <p class="settings-inline-help">${drawingMode === 'tavern'
           ? '不需要导入生图世界书。插件会在酒馆本轮聊天中临时加入内置生图规则，使用酒馆当前模型和预设。'
           : drawingMode === 'assistant'
-            ? '由提示词助手分析聊天剧情，需要配置文字模型；可选择跟随酒馆或独立 API。'
-            : '使用酒馆已启用的生图世界书，或只识别回复中已经存在的提示词标签。'}</p>
+            ? '由提示词助手分析聊天剧情，可跟随酒馆或使用独立 API。张数请在「提示词助手 → 智能配图」中设置。'
+            : '识别回复中的配图标签。要改变配图数量，请调整酒馆中启用的生图世界书或提示词。'}</p>
+        ${drawingMode === 'tavern' ? replyCountControl(state) : ''}
         <div class="activation-grid trigger-display-grid">
           ${switchRow('auto', '自动生图', state.auto, '角色新回复完成后识别指定格式中的提示词并生成图片。关闭后可点击提示词位置的按钮手动生成；旧消息不会自动补图。')}
           ${switchRow('confirm', '生成前确认提示词', state.confirm, '生图前可检查、修改本次任务的提示词，确认后再生成。关闭后直接提交。')}

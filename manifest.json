@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "dependencies": [],
-  "js": "dist/index.js?ver=0.26.30&build=20261221-profile-easy",
+  "js": "dist/index.js?ver=0.26.31&build=20261228-chat-count",
   "author": "小波",
-  "version": "0.26.30",
+  "version": "0.26.31",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
 }

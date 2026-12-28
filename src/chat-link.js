@@ -3,6 +3,7 @@ import { freePassageSlot, passageNumbers, rememberPassage, selectedPassage, pinP
 import { createPassageToolbar } from './ui/chat-passage.js';
 import { bindAssistantSlot, isPassage, bindImageSlots, bindSmartSlot, bindingIsCurrent, chatIdentity, CHAT_PENDING } from './chat.js';
 import { normalizeAssistant } from './prompt-assistant.js';
+import { replyTagPolicy } from './chat-reply-prompt.js';
 import { createChatSync, openChatStore } from './chat-storage.js';
 import { getCharacterTheme } from './ui/appearance.js';
 import { icon, paintIcons } from './icons.js';
@@ -808,8 +809,11 @@ export function createChatLink({ account, getContext, settings, send, open, noti
     if (passage && !draftPlan && !entry.passage) { notice('请在原回复上重新选择段落'); return; }
     if (passage && automatic) return;
     const smart = entry.binding.kind === 'smart';
-    const assistant = normalizeAssistant(settings().assistant);
-    if (!store || !isCurrent(entry) || (automatic && !(smart ? assistant.autoPrompt : settings().auto))) return;
+    const options = settings();
+    const assistant = normalizeAssistant(options.assistant);
+    if (!store || !isCurrent(entry) || (automatic && !(smart ? assistant.autoPrompt : options.auto))) return;
+    const tagPolicy = replyTagPolicy(options, entry.binding, automatic);
+    if (tagPolicy === 'manual') return;
     if (preparingSlots.has(entry.binding.id)) {
       if (!automatic) notice('正在准备这张配图，请稍候查看卡片状态');
       return;
@@ -858,7 +862,7 @@ export function createChatLink({ account, getContext, settings, send, open, noti
       await new Promise((resolve) => {
         current.release = resolve;
         Promise.resolve(send(draftPlan ? 'linghuashi:chat-draft-generate' : smart ? 'linghuashi:chat-assist' : 'linghuashi:chat-generate', {
-          requestId, prompt: entry.prompt, binding: entry.binding, automatic,
+          requestId, prompt: entry.prompt, binding: entry.binding, automatic, singleImage: tagPolicy === 'single',
           plan: draftPlan,
           replaceAssistantPrompts: passage || Boolean(draftPlan && replaceAssistantPrompts),
           ...(passage && !draftPlan ? { passage: entry.passage } : {}),

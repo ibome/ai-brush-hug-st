@@ -28,6 +28,8 @@ function answerHTML(row, open) {
       ${['001', '002'].includes(row.id) ? `<div class="answer-shortcuts">
         <button type="button" class="ui-button primary" data-page="characters">${icon('users-round')}打开角色档案</button>
         <button type="button" class="ui-button secondary" data-page="generate">${icon('wand-sparkles')}进入生图工坊</button>
+      </div>` : row.id === '003' ? `<div class="answer-shortcuts">
+        <button type="button" class="ui-button primary" data-guide-action="chat-settings">${icon('sliders-horizontal')}打开聊天配图设置</button>
       </div>` : ''}
     </div>
   </details>`;

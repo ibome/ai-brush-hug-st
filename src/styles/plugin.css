@@ -875,6 +875,21 @@ button, strong, label { overflow-wrap: anywhere; }
 .settings-segmented button svg { width: 15px; height: 15px; }
 .settings-segmented button.selected { color: var(--accent); background: var(--bg); box-shadow: 0 1px 3px #0000000c, inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--border)); }
 .chat-drawing-mode-control { margin-bottom: 10px; }
+.reply-count-control .reply-count-options {
+  display: grid; max-width: 464px; grid-template-columns: 2fr repeat(4, 1fr) 1.35fr; gap: 3px;
+}
+.reply-count-options button { min-width: 0; min-height: 34px; padding: 6px 3px; }
+.reply-count-control .number-unit { width: min(100%, 154px); }
+.reply-count-control .settings-inline-help { margin-top: 0; }
+@media (max-width: 560px) {
+  .reply-count-control .reply-count-options { max-width: none; grid-template-columns: 1.45fr 1fr 1fr; }
+  .reply-count-options button { min-height: 40px; font-size: 11px; }
+  .chat-drawing-mode-control .settings-segmented button { padding-inline: 3px; gap: 3px; }
+}
+@media (max-width: 380px) {
+  .chat-drawing-mode-control .settings-segmented button svg { display: none; }
+  .reply-count-options button { white-space: normal; line-height: 1.4; }
+}
 .settings-inline-help { margin: 0 0 16px; color: var(--secondary); font-size: 11px; line-height: 1.7; }
 .setting-number { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .number-unit { display: flex; align-items: center; min-width: 0; height: 38px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }

@@ -35,12 +35,15 @@ test('the public Q&A replaces the reader with a useful, searchable offline entry
   for (const terms of ['角色卡 搜索', '严格提取 智能补全', '角色世界书 预览资料', '没有可读取的设定']) {
     assert.ok(matchAnswers(rows, terms).some(row => row.id === '002'));
   }
+  for (const term of ['聊天 图片数量', '自定义 1～16', '世界书标签 画面数']) {
+    assert.ok(matchAnswers(rows, term).some(row => row.id === '003'));
+  }
   assert.deepEqual(matchAnswers(rows, '没有匹配'), []);
   assert.equal(matchAnswers(rows, '  ').length, count + 1);
 });
 
 test('invalid, truncated, duplicate and oversized documents never replace answers', () => {
-  for (const text of ['', '<html>blocked</html>', '# 灵画师 · 用户解答', `${next}\n## 003 未写完`,
+  for (const text of ['', '<html>blocked</html>', '# 灵画师 · 用户解答', `${next}\n## 99002 未写完`,
     next.replace('## 99001', '## 001'), next.replace('> 换设备', '换设备'), `${next}\n## 问题`,
     `${next}\n${'太长'.repeat(2100)}`, `${next}\n${('字'.repeat(3000) + '\n').repeat(35)}`]) {
     assert.throws(() => parseAnswers(text));
