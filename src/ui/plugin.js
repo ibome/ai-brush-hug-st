@@ -34,6 +34,8 @@ import { LocalToolsPanel } from './local-tools.js';
 import { normalizeLocalTools } from '../local-tools.js';
 import { ReleasePanel } from './release-panel.js';
 import { NetworkDiagnosticPanel } from './network-diagnostics.js';
+import { explainComfyNetworkError } from '../network-diagnostics.js';
+import { COMFY_LOCAL, COMFY_TIMEOUT, inspectComfyAddress } from '../comfy-connection.js';
 import { DebugToolsPanel } from './debug-tools.js';
 import { AnswersPanel } from './answers.js';
 import { ComicPanel } from './comic.js';
@@ -174,7 +176,8 @@ import { GENERATION_MODES, SETTINGS_DEFAULTS, SETTING_LIMITS, normalizeSettings,
 import { identifySkService, probeService, resolveNovelAIService } from './connection.js';
 import { NOVELAI_DEFAULTS, NOVELAI_MODELS, NOVELAI_SIZES, isNAI3, supportsVariety, normalizeNovelAI, normalizeNovelAIState, selectedNovelAIPreset, novelAIPresetDirty, loadNovelAIPreset, saveNovelAIPreset, renderNovelAIParameters, renderNovelAIPresets } from './novelai.js';
 import { OPENAI_DEFAULTS, OPENAI_MODELS, normalizeOpenAI, normalizeOpenAIState, selectedOpenAIPreset, openAIPresetDirty, loadOpenAIPreset, saveOpenAIPreset, openAIURLs, openAISize, isOpenAINovelAI, usesGPTImage, openAIQualityOptions, buildOpenAIRequest, probeOpenAIModels, filterOpenAIModels, renderOpenAIModelItems, renderOpenAIParameters, renderOpenAIPresets } from './openai.js';
-import { COMFY_FIELDS, parseWorkflow, newComfyConfig, autoMapWorkflow, mappingCandidates, normalizeComfyParams, normalizeComfyState, selectedComfyPreset, comfyPresetDirty, loadComfyPreset, saveComfyPreset, applyWorkflowParameters, normalizeComfyEndpoint, probeComfyUI, workflowWarnings, renderComfyWorkflow, renderComfyConnectionOptions, renderComfyService, renderComfyPresets } from './comfyui.js';
+import { COMFY_FIELDS, parseWorkflow, newComfyConfig, autoMapWorkflow, mappingCandidates, normalizeComfyParams, normalizeComfyState, selectedComfyPreset, comfyPresetDirty, loadComfyPreset, saveComfyPreset, applyWorkflowParameters, normalizeComfyEndpoint, probeComfyUI, workflowWarnings, renderComfyWorkflow, renderComfyConnectionOptions, renderComfyService, renderComfyPresets,
+  renderComfyAddress, renderComfyCorsHelp, copyComfyArgument, updateComfyAddress } from './comfyui.js';
 import { SDWEBUI_DEFAULTS, normalizeSDWebUI, sdwebuiBase, sdwebuiHeaders, probeSDWebUI, buildSDWebUIRequest, loraPrompt } from '../sdwebui.js';
 import { normalizeSDWebUIState, selectedSDWebUIPreset, sdwebuiPresetDirty, loadSDWebUIPreset, saveSDWebUIPreset,
   renderSDWebUIConnection, renderSDWebUIParameters, renderSDWebUIPresets } from './sdwebui.js';
@@ -2493,13 +2496,14 @@ function renderConnection() {
       ${renderPresets()}
       <div class="provider-options">${GENERATION_MODES.map((mode) => `<button type="button" data-provider="${mode.id}" class="${state.provider === mode.id ? 'selected' : ''}" aria-pressed="${state.provider === mode.id}">${icon(mode.icon)}<span><strong>${mode.title}</strong><small>${mode.subtitle}</small></span>${icon('check')}</button>`).join('')}</div>
       ${renderNamedConnections(state, true)}
-      ${novelai ? `<p class="provider-website">官方网站：<a href="https://novelai.net/" target="_blank" rel="noopener noreferrer">https://novelai.net/${icon('external-link')}</a></p>` : openai ? renderOpenAIConnection() : state.provider === 'sdwebui' ? renderSDWebUIConnection({ ...state.connections.sdwebui, ...current }, renderKeyInput(current.auth === 'basic' ? 'SDWebUI 密码' : '访问令牌')) : `${field('ComfyUI 服务地址', `<input type="url" data-transient="endpoint" placeholder="https://你的域名/comfyui" value="${esc(current.endpoint)}" />`)}<p class="comfy-note">填写 ComfyUI 服务的根地址；127.0.0.1 指当前浏览器所在电脑。远程服务需允许当前页面跨域访问，HTTPS 页面建议使用 HTTPS 服务地址。</p>${renderComfyConnectionOptions(state, current, comfyExpanded.auth, keyVisible)}`}
+      ${novelai ? `<p class="provider-website">官方网站：<a href="https://novelai.net/" target="_blank" rel="noopener noreferrer">https://novelai.net/${icon('external-link')}</a></p>` : openai ? renderOpenAIConnection() : state.provider === 'sdwebui' ? renderSDWebUIConnection({ ...state.connections.sdwebui, ...current }, renderKeyInput(current.auth === 'basic' ? 'SDWebUI 密码' : '访问令牌')) : `${renderComfyAddress(current)}${renderComfyConnectionOptions(state, current, comfyExpanded.auth, keyVisible)}`}
       ${novelai ? field('API Key', renderKeyInput('pst- / sk- / STD- 秘钥', 'aria-describedby="novelai-key-help"')) : ''}
       ${state.provider === 'sdwebui' ? '' : '<p class="credential-status" data-credential-status role="status" aria-live="polite"></p>'}
       ${novelai ? `<div class="connection-help" id="novelai-key-help"><p>支持自动识别官方秘钥(pst-xxxx)和部分第三方秘钥(常用为sk-xxxx)</p><p>支持蛋糕生图、砂糖绘画；砂糖同时支持 STD 开头的秘钥。</p></div>
       <details class="advanced-options endpoint-options" ${addressExpanded ? 'open' : ''}><summary>${icon('link')}第三方接口地址(可选)${icon('chevron-down')}</summary><div>${field('第三方接口地址(可选)', `<input type="url" autocomplete="off" data-transient="endpoint" placeholder="https://第三方域名" value="${esc(current.endpoint)}" />`)}<p class="endpoint-help">留空自动识别；填写后优先用于第三方秘钥。pst- 秘钥始终使用官方接口。</p></div></details>` : ''}
       <div class="connection-actions" ${openai ? 'data-openai-connection-actions' : ''}><span id="connection-status" data-connection-status role="status" aria-live="polite"></span><div class="connection-buttons">${button('scan', '打开调试工具', 'network-diagnostics', 'secondary', 'hidden')}${button('plug', '测试连接', 'test-connection', 'secondary')}</div></div>
       <p class="resolved-endpoint" data-resolved-endpoint></p>
+      ${state.provider === 'comfyui' ? renderComfyCorsHelp() : ''}
       ${experienceFold(state, 'connection-modes', '图生图、局部重绘与参考图', advancedPanel.html(), advancedOf(captureSnapshot(state)).mode !== 'text')}
       ${novelai ? `<div class="section-rule"></div>${renderNovelAIParameters(state, novelaiAdvancedOpen)}` : ''}
       ${openai ? `<div class="section-rule"></div>${renderOpenAIParameters(state, openaiModels, openaiAdvancedOpen, { ...openaiModelUI, loading: connectionStatus.tone === 'pending' })}` : state.provider === 'sdwebui' ? `<div class="section-rule"></div>${renderSDWebUIParameters(state, sdwebuiProbe, sdwebuiAdvancedOpen)}` : !novelai ? `${renderComfyService(comfyProbe)}<div class="section-rule"></div>${renderComfyWorkflow(state, comfyProbe, comfyExpanded)}` : ''}
@@ -2781,6 +2785,7 @@ function updateConnectionStatus() {
     ? connectionStatus.message.replace(/生图已验证|生图权限尚未验证/g, openAIGenerationVerified() ? '生图已验证' : '生图权限尚未验证')
     : connectionStatus.message;
   status.dataset.tone = connectionStatus.tone;
+  if (state.provider === 'comfyui') updateComfyAddress(host, credentials.comfyui, connectionStatus);
   const endpoint = host.querySelector('[data-resolved-endpoint]');
   endpoint.textContent = resolvedService ? `${resolvedService.title} · ${resolvedService.endpoint}` : '';
   endpoint.hidden = !resolvedService;
@@ -2887,7 +2892,12 @@ async function checkComfyConnection(current, test) {
     render();
   } catch (error) {
     if (connectionController !== controller) return;
-    connectionStatus = { message: controller.signal.aborted ? '连接超时，请检查服务地址和网络' : error instanceof TypeError ? '连接失败，请检查 HTTPS、跨域设置和服务地址' : error.message, tone: 'error' };
+    let failure = { message: error.message };
+    if (error instanceof TypeError && !controller.signal.aborted) {
+      failure = await explainComfyNetworkError(current.endpoint, { signal: controller.signal });
+    }
+    if (connectionController !== controller || state.provider !== 'comfyui') return;
+    connectionStatus = { tone: 'error', ...(controller.signal.aborted ? { message: COMFY_TIMEOUT } : failure) };
   } finally {
     clearTimeout(timeout);
     if (connectionController === controller) {
@@ -5601,6 +5611,17 @@ export function mountPlugin(root, next) {
         catch (error) { toast(error.message, 'error'); }
         break;
       }
+      case 'comfy-local': case 'comfy-fix': {
+        const input = host.querySelector('.comfy-address [data-transient="endpoint"]');
+        if (!input || state.provider !== 'comfyui' || credentials.comfyui.auth === 'bearer') break;
+        const value = target.dataset.action === 'comfy-local' ? COMFY_LOCAL : inspectComfyAddress(input.value).suggestion;
+        if (!value || value === input.value) break;
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        toast('地址已填入，请点「测试连接」');
+        break;
+      }
+      case 'comfy-copy-cors': await copyComfyArgument(target); break;
       case 'test-connection': checkConnection(true); break;
       case 'network-diagnostics': debugToolsPanel.selectProvider(state.provider); showPage('debug'); break;
       case 'debug-tools': showPage('debug'); break;

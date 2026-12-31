@@ -1,14 +1,14 @@
 import { RELEASE } from './release.js';
 import { NOVELAI_SERVICES, NOVELAI_SUBSCRIPTION_URL, normalizeEndpoint, resolveNovelAIService } from './ui/connection.js';
 import { openAIURLs } from './ui/openai.js';
-import { normalizeComfyEndpoint } from './ui/comfyui.js';
+import { normalizeComfyEndpoint, inspectComfyAddress, comfyLoopback as localHost, comfyHttpHint, readComfyStats, COMFY_INVALID,
+  COMFY_OPAQUE, COMFY_UNREACHABLE, COMFY_TIMEOUT } from './comfy-connection.js';
 import { sdwebuiBase, sdwebuiHeaders } from './sdwebui.js';
 import { assistantURLs } from './prompt-assistant.js';
 import { hostEnvironment } from './host-compat.js';
 
 const PROVIDERS = { novelai: 'NovelAI', openai: 'OpenAI 兼容', comfyui: 'ComfyUI', sdwebui: 'SDWebUI', assistant: '提示词助手 · 独立 API' };
 const ROUTES = ['/user/subscription', '/v1/models', '/models', '/system_stats', '/sdapi/v1/samplers'];
-const localHost = (host) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
 export function diagnosticHostKind(host) {
   if (localHost(host)) return 'loopback';
@@ -87,7 +87,9 @@ export function networkDiagnosticPlan(context) {
     } else if (context.provider === 'comfyui') {
       const base = normalizeComfyEndpoint(context.endpoint);
       add('comfy-public', 'ComfyUI 系统信息 · 普通请求', `${base}/system_stats`);
+      if (context.auth === 'bearer' && key) targets.at(-1).anonymousComparison = true;
       add('comfy-auth', 'ComfyUI 系统信息 · 当前认证', `${base}/system_stats`, context.auth === 'bearer' ? headers : {});
+      if (context.auth === 'bearer' && !key) note = '已选择 Bearer 认证但未填写令牌，本次只检查普通请求。';
     } else if (context.provider === 'sdwebui') {
       const base = sdwebuiBase(context.endpoint);
       add('sd-public', 'SDWebUI 采样器列表 · 普通请求', `${base}/sdapi/v1/samplers`);
@@ -151,13 +153,26 @@ async function networkProbe(target, { fetcher, signal, timeout, environment, red
       redirect: opaque ? 'follow' : 'error',
       cache: 'no-store', signal: controller.signal,
     });
-    // The report deliberately excludes response bodies, account data and model names.
-    void response.body?.cancel().catch(() => {});
+    // For ComfyUI keep only a schema verdict, never the response body or hardware details.
+    const comfy = target.id.startsWith('comfy-') && !opaque;
+    let systemInfo;
+    if (comfy && response.ok) {
+      try { await readComfyStats(response); systemInfo = true; }
+      catch (error) {
+        if (controller.signal.aborted) throw error;
+        systemInfo = false;
+      }
+    } else void response.body?.cancel().catch(() => {});
     if (signal?.aborted) return finish('cancelled', '检测已取消');
     if (response.type === 'opaque') {
       return finish('opaque', '收到不透明响应，可能包含重定向；仅作辅助可达信号，HTTP 状态、跨域与鉴权均未验证', { responseType: 'opaque' });
     }
-    return finish('http', httpHint(response.status, row.authenticated), {
+    const detail = !comfy ? httpHint(response.status, row.authenticated)
+      : target.anonymousComparison && [401, 403].includes(response.status) ? '本次普通请求未携带令牌，请以「当前认证」的结果为准。'
+      : !response.ok ? comfyHttpHint(response.status)
+      : systemInfo ? '已验证 ComfyUI 系统信息；未提交工作流' : COMFY_INVALID;
+    return finish('http', detail, {
+      ...(systemInfo === undefined ? {} : { systemInfo }),
       httpStatus: response.status, responseType: redact(response.type || ''),
       contentType: redact((response.headers.get('content-type') || '').split(';')[0]),
     });
@@ -175,24 +190,54 @@ async function networkProbe(target, { fetcher, signal, timeout, environment, red
   }
 }
 
-export function diagnosticConclusions(report) {
+// The connection test has already issued the real GET. Only repeat it anonymously,
+// never retry authentication, guess another endpoint or submit a workflow.
+export async function explainComfyNetworkError(endpoint, { signal, environment = globalThis, fetcher = fetch } = {}) {
+  const address = inspectComfyAddress(endpoint, environment);
+  if (address.mixed) return { message: 'HTTPS 酒馆可能拦截远程 HTTP 请求，请使用 HTTPS 服务地址。' };
+  if (signal?.aborted || !address.crossOrigin || !address.base) return { message: COMFY_UNREACHABLE };
+  const row = await networkProbe({ id: 'comfy-public', label: 'ComfyUI', url: `${address.base}/system_stats`, headers: {} },
+    { environment, fetcher, signal, timeout: 2500, opaque: true, policyEvents: [], redact: diagnosticRedactor() });
+  if (row.outcome === 'opaque') return { message: COMFY_OPAQUE, showCors: true };
+  return { message: row.outcome === 'timeout' ? COMFY_TIMEOUT : COMFY_UNREACHABLE };
+}
+
+export function comfyNeedsCorsHelp(report) {
+  if (report?.provider !== 'comfyui' || report.status !== 'completed') return false;
+  const auth = report.checks.find((row) => row.id === 'comfy-auth');
+  if (auth && auth.outcome !== 'network-error') return false;
+  return report.checks.some((row) => row.id === 'comfy-public-opaque' && row.outcome === 'opaque')
+    || Boolean(auth && report.checks.some((row) => row.id === 'comfy-public' && row.outcome === 'http'));
+}
+
+export function diagnosticConclusions(report, addressHint = '') {
   const checks = report.checks, findings = [];
   const relay = report.scope === 'tavern-relay';
+  const comfy = report.provider === 'comfyui';
   if (!report.targetCount) findings.push('当前接口配置尚未准备好，未向外部接口发送检测请求，请先核对秘钥或地址。');
   if (report.environment.online === false) findings.push('浏览器报告设备离线，请先核对当前连接；此状态不是完整联网检测。');
   if (checks.some((row) => row.outcome === 'mixed-content')) findings.push('存在 HTTPS 页面访问远程 HTTP 的协议冲突，应先配置 HTTPS 服务地址。');
   if (checks.some((row) => row.outcome === 'csp')) findings.push('已捕获 connect-src 策略拦截，请由酒馆管理员核对页面安全策略。');
   if (checks.some((row) => row.outcome === 'invalid-header')) findings.push('认证内容存在无法放入 HTTP 请求头的字符，应先重新核对输入内容。');
-  if (checks.some((row) => row.authenticated && row.httpStatus === 401 && row.transport !== 'tavern-relay')) findings.push('带认证请求返回 401，优先核对秘钥、密码及认证方式。');
-  if (checks.some((row) => row.httpStatus === 403)) findings.push('接口返回 403，不能单凭此状态认定秘钥错误；需核对权限、出口 IP、区域与风控。');
+  if (!comfy && checks.some((row) => row.authenticated && row.httpStatus === 401 && row.transport !== 'tavern-relay')) findings.push('带认证请求返回 401，优先核对秘钥、密码及认证方式。');
+  if (!comfy && checks.some((row) => row.httpStatus === 403)) findings.push('接口返回 403，不能单凭此状态认定秘钥错误；需核对权限、出口 IP、区域与风控。');
   const authFailed = checks.filter((row) => row.authenticated && ['network-error', 'timeout'].includes(row.outcome));
   if (authFailed.some((row) => checks.some((other) => !other.authenticated && other.url === row.url && other.outcome === 'http'))) {
     findings.push('普通请求能读取响应，带认证请求失败；应重点核对跨域预检、Authorization 请求头及相关拦截，原因尚未确认。');
   }
-  if (checks.some((row) => row.outcome === 'opaque')) {
+  if (comfy) {
+    const row = checks.find((item) => item.id === 'comfy-auth') || checks.find((item) => item.id === 'comfy-public');
+    const cors = comfyNeedsCorsHelp(report);
+    if (report.status === 'cancelled') findings.push('检测已取消，请重新检测。');
+    else if (row?.outcome === 'http') findings.push(row.detail);
+    else if (cors && checks.some((item) => item.outcome === 'opaque')) findings.push(COMFY_OPAQUE);
+    else if (row?.outcome === 'timeout') findings.push(COMFY_TIMEOUT);
+    else if (row?.outcome === 'network-error' && !cors) findings.push(COMFY_UNREACHABLE);
+    if (report.status === 'completed' && row && !row.systemInfo && addressHint) findings.push(addressHint);
+  } else if (checks.some((row) => row.outcome === 'opaque')) {
     findings.push('部分域名只返回不透明响应，不能确认跨域或鉴权通过；请结合浏览器控制台及代理分流记录定位。');
   }
-  if (!relay && checks.some((row) => ['network-error', 'timeout'].includes(row.outcome))) {
+  if (!comfy && !relay && checks.some((row) => ['network-error', 'timeout'].includes(row.outcome))) {
     findings.push('至少一项未取得可读取响应。手机能打开其他外网不代表当前 API 域名已走代理；浏览器无法直接判定 DNS、TLS 或跨域的具体原因。');
   }
   if (report.provider === 'novelai' && checks.some((row) => row.id === 'nai-images' && row.outcome === 'http')
@@ -296,7 +341,9 @@ export async function runNetworkDiagnostics(context, { fetcher = fetch, relayPro
       }
     }
     report.status = signal?.aborted ? 'cancelled' : 'completed';
-    report.conclusions = diagnosticConclusions(report);
+    // Only the static hint may enter a shared report, never the private suggested URL.
+    const hint = context.provider === 'comfyui' ? inspectComfyAddress(context.endpoint, environment).hint : '';
+    report.conclusions = diagnosticConclusions(report, hint);
     publish();
     return report;
   } finally { environment.removeEventListener?.('securitypolicyviolation', onPolicy); }

@@ -4,6 +4,8 @@ import { icon } from '../icons.js';
 import { samples } from './sample-data.js';
 import { applyPresetConnection, connectionDirty, presetConnection, savePresetBinding } from '../connections.js';
 import { normalizeAdvanced } from '../advanced-generation.js';
+import { COMFY_LOCAL, inspectComfyAddress, normalizeComfyEndpoint, readComfyStats, comfyCorsArgument, comfyHttpHint } from '../comfy-connection.js';
+export { normalizeComfyEndpoint };
 
 export const COMFY_FIELDS = Object.freeze({
   positive: { label: '正向提示词', default: samples[0].prompt, type: 'text' },
@@ -250,27 +252,21 @@ export function applyWorkflowParameters(config, randomSeed = () => crypto.getRan
   return graph;
 }
 
-export function normalizeComfyEndpoint(value) {
-  let url;
-  try { url = new URL(value.trim()); } catch { throw new Error('请输入完整服务地址，例如 https://你的域名/comfyui'); }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error('服务地址需为 HTTP 或 HTTPS，不包含账号、查询参数或片段');
-  }
-  return url.href.replace(/\/+$/, '');
-}
-
-export async function probeComfyUI(endpoint, key, options = {}) {
+export async function probeComfyUI(endpoint, key = '', options = {}) {
   const base = normalizeComfyEndpoint(endpoint);
   const headers = { Accept: 'application/json' };
+  if (options.auth === 'bearer' && /[^\u0020-\u00ff]/.test(key.trim())) throw new Error('请检查令牌是否含换行或无效字符');
   if (options.auth === 'bearer' && key.trim()) headers.Authorization = `Bearer ${key.trim()}`;
   if (options.auth === 'bearer' && !key.trim()) throw new Error('请填写访问令牌或选择无需认证');
   const get = async (route) => {
-    const response = await fetch(`${base}/${route}`, { method: 'GET', headers, signal: options.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
-    if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? '访问被拒绝，请检查认证方式和令牌' : `服务返回 HTTP ${response.status}`);
-    return response.json();
+    const response = await (options.fetcher || fetch)(`${base}/${route}`, { method: 'GET', headers, signal: options.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(comfyHttpHint(response.status));
+    }
+    return route === 'system_stats' ? readComfyStats(response) : response.json();
   };
   const stats = await get('system_stats');
-  if (!isRecord(stats.system) || !Array.isArray(stats.devices)) throw new Error('地址未返回 ComfyUI 系统信息，请确认服务根地址');
   const result = { stats, base, objectInfo: null, queue: null, warnings: [] };
   for (const route of ['object_info', 'queue']) {
     try {
@@ -384,6 +380,73 @@ export function renderComfyMapping(config, objectInfo, mappingOpen = false) {
     <div class="comfy-mapping-grid">${Object.entries(COMFY_FIELDS).map(([key, meta]) => field(meta.label, `<div class="input-with-button"><select data-comfy-map="${key}">${options([['', '保留工作流原值'], ...mappingCandidates(config.graph, key).map((item) => [item.token, item.title])], config.mapping[key] ? token(config.mapping[key].node, config.mapping[key].input) : '')}</select><button type="button" class="ui-icon-button" data-action="comfy-locate-node" data-mapping-key="${key}" title="定位工作流节点" aria-label="定位 ${meta.label} 节点" ${config.mapping[key] ? '' : 'disabled'}>${icon('locate-fixed')}</button></div>`)).join('')}</div>
     ${field('结果输出节点', `<select data-comfy-output>${options([['', '所有图片输出'], ...outputs.map(([id, node]) => [id, `#${id} ${node._meta?.title || node.class_type}`])], config.outputNode)}</select>`)}
   </details>`;
+}
+
+export function renderComfyAddress(current) {
+  return `<div class="comfy-address">
+    ${field('ComfyUI 服务地址', `<input type="url" autocomplete="off" spellcheck="false" data-transient="endpoint" placeholder="${COMFY_LOCAL}" aria-describedby="comfy-address-note" value="${esc(current.endpoint)}" />`)}
+    <div class="comfy-address-tools">${command('monitor', '使用本机地址', 'comfy-local', current.auth === 'bearer' ? 'disabled' : '')}
+      <p id="comfy-address-note">${current.auth === 'bearer' ? '切换本机直连前，请先改为「无需认证」，避免把令牌发给其他服务。' : '手机连电脑，请填电脑的局域网地址和端口。'}</p>
+    </div>
+    <div class="comfy-address-advice" hidden><p data-comfy-hint></p>
+      <div class="comfy-address-tools" data-comfy-suggestion hidden><code></code>${command('check', '使用建议地址', 'comfy-fix')}</div>
+    </div>
+  </div>`;
+}
+
+export function renderComfyCorsHelp(open = false) {
+  const argument = comfyCorsArgument(globalThis.location?.origin);
+  if (!argument) return '';
+  return `<details class="comfy-cors" ${open ? 'open' : ''}>
+    <summary>网页能打开，插件连不上？检查跨域</summary>
+    <ol>
+      <li>在服务地址后加 <code>/system_stats</code>，用同一浏览器打开，检查是否有 system 和 devices。</li>
+      <li>若有，且信任当前酒馆，在 ComfyUI 启动命令末尾加空格和以下参数。便携版改 .bat 中运行 main.py 的那一行。</li>
+    </ol>
+    <div class="comfy-address-tools"><code data-comfy-argument>${esc(argument)}</code>${command('copy', '复制启动参数', 'comfy-copy-cors')}</div>
+    <p>只允许当前酒馆来源。已有同名参数请替换，不要重复添加。重启 ComfyUI 后再点「测试连接」。使用反向代理时请同时检查转发和跨域配置。</p>
+    <span role="status"></span>
+  </details>`;
+}
+
+export async function copyComfyArgument(button) {
+  const box = button.closest('.comfy-cors');
+  const code = box.querySelector('[data-comfy-argument]'), status = box.querySelector('[role="status"]');
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    status.textContent = '已复制，粘贴到启动命令末尾即可。';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const selection = window.getSelection();
+    selection?.removeAllRanges(); selection?.addRange(range);
+    status.textContent = '浏览器限制自动复制，请手动复制上面的参数。';
+  }
+}
+
+export function updateComfyAddress(host, current, status) {
+  const box = host.querySelector('.comfy-address');
+  if (!box) return;
+  const address = inspectComfyAddress(current.endpoint);
+  const connected = status.tone === 'success';
+  const advice = [
+    address.mobile && '本机地址指向这台手机，不是电脑。',
+    address.mixed && 'HTTPS 酒馆访问远程 HTTP 可能被阻止，请使用 HTTPS 服务地址。',
+    address.hint || address.invalid,
+  ].filter(Boolean).join(' ');
+  box.querySelector('.comfy-address-advice').hidden = connected || !advice;
+  box.querySelector('[data-comfy-hint]').textContent = advice;
+  const fix = box.querySelector('[data-comfy-suggestion]');
+  fix.hidden = !address.suggestion || current.auth === 'bearer';
+  fix.querySelector('code').textContent = address.suggestion || '';
+  const help = host.querySelector('.comfy-cors');
+  if (!help) return;
+  help.hidden = connected || !address.crossOrigin || address.mixed;
+  if (status.showCors && !help.dataset.suggested) {
+    help.open = true; help.dataset.suggested = 'true';
+  } else if (!status.showCors && help.dataset.suggested) {
+    help.open = false; delete help.dataset.suggested;
+  }
 }
 
 export function renderComfyConnectionOptions(state, credentials, open = false, keyVisible = false) {

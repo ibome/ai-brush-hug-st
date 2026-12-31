@@ -603,6 +603,20 @@ button, strong, label { overflow-wrap: anywhere; }
   .nai-preset-actions .ui-button { gap: 5px; padding-inline: 9px; font-size: 11px; }
 }
 .comfy-workflow { min-width: 0; }
+.comfy-address, .comfy-cors { font-size: 12px; line-height: 1.7; color: var(--secondary); overflow-wrap: anywhere; }
+.comfy-address .ui-field { margin-bottom: 8px; }
+.comfy-address-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.comfy-address-tools[hidden], .comfy-address-advice[hidden], .comfy-cors[hidden] { display: none; }
+.comfy-address-tools > p, .comfy-address-tools > code { flex: 1 1 230px; min-width: 0; margin: 0; }
+.comfy-address-tools code { white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; color: var(--text); }
+.comfy-address-tools .ui-button { min-height: 36px; max-width: 100%; font-size: 12px; }
+.comfy-address-advice { border-left: 2px solid var(--warning); padding-left: 10px; margin-top: 12px; }
+.comfy-address-advice p { margin: 0 0 6px; }
+.comfy-cors { margin: 12px 0 18px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface); }
+.comfy-cors summary { color: var(--accent); cursor: pointer; font-weight: 500; }
+.comfy-cors ol { margin: 8px 0; padding-left: 18px; }
+.comfy-cors > p { margin: 8px 0 0; }
+.comfy-cors [role="status"] { color: var(--accent); }
 .comfy-workflow > .field-heading { margin-bottom: 18px; }
 .comfy-note { font-size: 11px; line-height: 1.8; color: var(--secondary); margin: 0 0 20px; overflow-wrap: anywhere; }
 .comfy-workflow-summary { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; min-width: 0; }

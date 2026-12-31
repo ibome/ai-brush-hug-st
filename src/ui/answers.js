@@ -30,6 +30,9 @@ function answerHTML(row, open) {
         <button type="button" class="ui-button secondary" data-page="generate">${icon('wand-sparkles')}进入生图工坊</button>
       </div>` : row.id === '003' ? `<div class="answer-shortcuts">
         <button type="button" class="ui-button primary" data-guide-action="chat-settings">${icon('sliders-horizontal')}打开聊天配图设置</button>
+      </div>` : row.id === '004' ? `<div class="answer-shortcuts">
+        <button type="button" class="ui-button primary" data-page="connection">${icon('plug')}打开接口配置</button>
+        <button type="button" class="ui-button secondary" data-page="debug">${icon('scan')}打开调试工具</button>
       </div>` : ''}
     </div>
   </details>`;

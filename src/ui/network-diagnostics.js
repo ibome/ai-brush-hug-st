@@ -1,6 +1,7 @@
 import { escapeHtml as esc } from '../config.js';
 import { icon, paintIcons } from '../icons.js';
-import { formatNetworkDiagnostics, runNetworkDiagnostics } from '../network-diagnostics.js';
+import { formatNetworkDiagnostics, runNetworkDiagnostics, comfyNeedsCorsHelp } from '../network-diagnostics.js';
+import { copyComfyArgument, renderComfyCorsHelp } from './comfyui.js';
 
 const command = (glyph, title, action, disabled = false) =>
   `<button type="button" class="ui-button secondary" data-network-action="${action}" ${disabled ? 'disabled' : ''}>${icon(glyph)}<span>${title}</span></button>`;
@@ -31,6 +32,8 @@ export class NetworkDiagnosticPanel {
     document.body.append(dialog);
     this.dialog = dialog;
     dialog.addEventListener('click', (event) => {
+      const copyCors = event.target.closest('[data-action="comfy-copy-cors"]');
+      if (copyCors) { void copyComfyArgument(copyCors); return; }
       const action = event.target.closest('[data-network-action]')?.dataset.networkAction;
       if (action === 'close') this.close();
       if (action === 'cancel') this.controller?.abort();
@@ -56,14 +59,17 @@ export class NetworkDiagnosticPanel {
       ? `正在检测：${report?.current || '准备检查'}`
       : report?.status === 'cancelled' ? '已取消，保留已完成的检查结果' : '检测完成';
     dialog.querySelector('.network-diagnostic-results').innerHTML = (report?.checks || []).map((row) => {
-      const tone = row.outcome === 'relay-ok' || row.outcome === 'http' && (row.httpStatus < 400 || !row.authenticated && [401, 404, 405].includes(row.httpStatus))
-        ? 'success' : ['opaque', 'relay-empty'].includes(row.outcome) ? 'warning' : 'error';
+      const tone = row.outcome === 'relay-ok' || row.outcome === 'http' && row.systemInfo !== false
+        && (row.httpStatus < 400 || !row.id.startsWith('comfy-') && !row.authenticated && [401, 404, 405].includes(row.httpStatus))
+        ? 'success' : ['opaque', 'relay-empty'].includes(row.outcome)
+          || row.id === 'comfy-public' && report.targetCount > 1 && [401, 403].includes(row.httpStatus) ? 'warning' : 'error';
       return `<li data-tone="${tone}"><div>${icon(tone === 'success' ? 'circle-check' : tone === 'warning' ? 'circle' : 'circle-alert')}
         <strong>${esc(row.label)}</strong><span>${esc(outcomeTitle(row))} · ${row.durationMs} ms</span></div>
         <small>${esc(row.url)}</small><p>${esc(row.detail)}</p></li>`;
     }).join('');
     dialog.querySelector('.network-diagnostic-findings').innerHTML = `${report?.note ? `<p>${esc(report.note)}</p>` : ''}${report?.conclusions?.length
-      ? `<h3>检查结果</h3><ul>${report.conclusions.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : ''}`;
+      ? `<h3>检查结果</h3><ul>${report.conclusions.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : ''}
+      ${comfyNeedsCorsHelp(report) ? renderComfyCorsHelp(true) : ''}`;
     dialog.querySelector('[aria-label="诊断日志"]').value = report ? formatNetworkDiagnostics(report) : '';
     dialog.querySelector('.network-diagnostic-message').textContent = this.message;
     dialog.querySelector('.network-diagnostic-actions').innerHTML = `${this.busy ? command('square', '停止检测', 'cancel')
